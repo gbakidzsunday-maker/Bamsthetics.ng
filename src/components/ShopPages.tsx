@@ -34,6 +34,8 @@ import {
   isProductSoldOut,
   resolveProductUnitPrice,
 } from '../data/store';
+import { trackViewItem } from '../data/analytics';
+import { applyPageSeo } from '../data/seo';
 import { BrandMonogram, ProductImage } from './BrandMark';
 import { ProductCard } from './ProductCard';
 
@@ -92,7 +94,7 @@ export const HomeView: React.FC<
   initialMaxPrice,
   initialInStock,
 }) => {
-  const { categories, products } = useAuth();
+  const { categories, products, storeSettings, catalogError, refreshCatalog } = useAuth();
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState(initialQuery || '');
   const [shopSort, setShopSort] = useState<
@@ -106,6 +108,8 @@ export const HomeView: React.FC<
   const [shopTotal, setShopTotal] = useState<number>(0);
   const [shopHasMore, setShopHasMore] = useState<boolean>(false);
   const [shopLoading, setShopLoading] = useState<boolean>(false);
+  const [shopError, setShopError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
 
   const [newArrivals, setNewArrivals] = useState<Product[] | null>(null);
   const [bestsellers, setBestsellers] = useState<Product[] | null>(null);
@@ -271,6 +275,7 @@ export const HomeView: React.FC<
   useEffect(() => {
     let active = true;
     setShopLoading(true);
+    setShopError(null);
     const params = new URLSearchParams({
       sort: shopSort,
       page: String(shopPage),
@@ -297,13 +302,15 @@ export const HomeView: React.FC<
         );
         setShopTotal(res.data.total);
         setShopHasMore(res.data.hasMore);
+      } else if (!res.ok) {
+        setShopError(res.error || 'Could not load shop items.');
       }
     });
 
     return () => {
       active = false;
     };
-  }, [searchQuery, selectedCategory, shopSort, minPrice, maxPrice, inStockOnly, shopPage]);
+  }, [searchQuery, selectedCategory, shopSort, minPrice, maxPrice, inStockOnly, shopPage, retryTick]);
 
   const handleShuffle = useCallback(async () => {
     setShuffling(true);
@@ -656,10 +663,10 @@ export const HomeView: React.FC<
                     key={idx}
                     className="bg-[#FFF6F9] border border-[#F5C3D3] rounded-2xl p-3 space-y-3"
                   >
-                    <div className="aspect-[4/5] w-full arch-frame bg-[#F5C3D3]/60" />
-                    <div className="h-4 w-3/4 rounded bg-[#F5C3D3]/60" />
-                    <div className="h-5 w-1/3 rounded bg-[#F5C3D3]/60" />
-                    <div className="h-10 w-full rounded-full bg-[#F5C3D3]/60" />
+                    <div className="aspect-[4/5] w-full arch-frame skeleton-blush" />
+                    <div className="h-4 w-3/4 rounded skeleton-blush" />
+                    <div className="h-5 w-1/3 rounded skeleton-blush" />
+                    <div className="h-10 w-full rounded-full skeleton-blush" />
                   </div>
                 ))}
               </div>
@@ -993,7 +1000,44 @@ export const HomeView: React.FC<
             </div>
           )}
 
-          {displayedShopProducts.length === 0 && !shopLoading ? (
+          {(catalogError || shopError) && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-[#FFF6F9] border border-[#9C1F4C]/30 text-sm text-[#9C1F4C]"
+            >
+              <span className="font-medium">{catalogError || shopError}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  void refreshCatalog();
+                  setRetryTick((t) => t + 1);
+                }}
+                className="px-4 py-2 min-h-[38px] rounded-full bg-[#D13069] hover:bg-[#9C1F4C] text-white text-xs font-medium cursor-pointer"
+              >
+                Try again
+              </button>
+            </div>
+          )}
+
+          {shopLoading && !shopResults ? (
+            <div
+              aria-busy="true"
+              aria-label="Loading products"
+              className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 lg:gap-6"
+            >
+              {Array.from({ length: 8 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="bg-[#FFF6F9] border border-[#F5C3D3] rounded-2xl p-3 space-y-3"
+                >
+                  <div className="aspect-[4/5] w-full arch-frame skeleton-blush" />
+                  <div className="h-4 w-3/4 rounded skeleton-blush" />
+                  <div className="h-5 w-1/3 rounded skeleton-blush" />
+                  <div className="h-10 w-full rounded-full skeleton-blush" />
+                </div>
+              ))}
+            </div>
+          ) : displayedShopProducts.length === 0 && !shopLoading ? (
             <div className="bg-[#FFF6F9] border border-[#F5C3D3] rounded-2xl p-10 text-center space-y-4">
               <p className="font-display text-xl font-semibold text-[#3A1626]">
                 {searchQuery.trim()
@@ -1168,7 +1212,10 @@ export const HomeView: React.FC<
               </div>
 
               <div className="divide-y divide-[#F5C3D3]">
-                {DELIVERY_ZONES.map((zone) => (
+                {(storeSettings?.deliveryZones && storeSettings.deliveryZones.length > 0
+                  ? storeSettings.deliveryZones
+                  : DELIVERY_ZONES
+                ).map((zone) => (
                   <div
                     key={zone.id}
                     className="py-3.5 flex items-start justify-between gap-4"
@@ -1206,12 +1253,14 @@ export const ProductDetailView: React.FC<
     user,
     categories,
     products,
+    storeSettings,
     isInWishlist,
     toggleWishlist,
     showToast,
     uploadComplaintPhoto,
   } = useAuth();
   const product = getProductById(productId, products);
+  const lowStockLimit = Number(storeSettings?.lowStockThreshold ?? 3);
 
   const [selectedVariant, setSelectedVariant] = useState<string>(
     product?.variants?.[0] ?? 'Standard'
@@ -1286,8 +1335,85 @@ export const ProductDetailView: React.FC<
     };
   }, [productId]);
 
+  useEffect(() => {
+    if (!product) {
+      applyPageSeo({
+        title: 'Product unavailable',
+        description: 'This item is no longer available in the Bamsthetics.ng shop.',
+        canonicalPath: `/product/${productId}`,
+        noindex: true,
+      });
+      return;
+    }
+
+    const cat = getCategoryBySlug(product.categorySlug, categories);
+    const soldOutNow = isProductSoldOut(product);
+    applyPageSeo({
+      title: product.name,
+      description: product.shortNote || product.description,
+      canonicalPath: `/product/${product.id}`,
+      ogImage: product.image || '/og-image.svg',
+      jsonLd: {
+        '@context': 'https://schema.org',
+        '@type': 'Product',
+        name: product.name,
+        description: product.description || product.shortNote,
+        image: product.images && product.images.length > 0 ? product.images : [product.image],
+        sku: product.id,
+        category: cat?.name || 'Accessories',
+        brand: {
+          '@type': 'Brand',
+          name: 'Bamsthetics.ng',
+        },
+        offers: {
+          '@type': 'Offer',
+          priceCurrency: 'NGN',
+          price: product.priceNaira,
+          availability: soldOutNow
+            ? 'https://schema.org/OutOfStock'
+            : 'https://schema.org/InStock',
+          url: `${window.location.origin}/#/product/${product.id}`,
+        },
+        ...(Number(product.ratingCount || 0) > 0
+          ? {
+              aggregateRating: {
+                '@type': 'AggregateRating',
+                ratingValue: Number(product.ratingAverage || 5).toFixed(1),
+                reviewCount: product.ratingCount,
+              },
+            }
+          : {}),
+      },
+    });
+
+    trackViewItem({
+      id: product.id,
+      name: product.name,
+      category: cat?.name,
+      priceNaira: product.priceNaira,
+    });
+  }, [product, productId, categories]);
+
   if (!product) {
-    return <NotFoundView onNavigate={onNavigate} />;
+    return (
+      <div className="max-w-[680px] mx-auto px-4 py-20 text-center space-y-5">
+        <p className="text-sm font-medium text-[#7C5666]">Item unavailable</p>
+        <h1 className="font-display text-3xl sm:text-4xl font-bold text-[#3A1626]">
+          This product is no longer available
+        </h1>
+        <p className="text-base text-[#7C5666]">
+          It may have been archived or removed from the shelf, but our current favourites are ready in the shop.
+        </p>
+        <button
+          type="button"
+          onClick={() => onNavigate('#/shop')}
+          className="inline-flex items-center gap-2 px-7 py-3 min-h-[48px] rounded-full bg-[#D13069] hover:bg-[#9C1F4C] text-white font-medium cursor-pointer"
+        >
+          <span>Browse the shop</span>
+          <ArrowRight className="w-4 h-4" aria-hidden="true" />
+        </button>
+      </div>
+    );
   }
 
   const category = getCategoryBySlug(product.categorySlug, categories);
@@ -1542,7 +1668,7 @@ export const ProductDetailView: React.FC<
               <p className="font-display text-2xl sm:text-3xl font-bold text-[#D13069] tabular-nums">
                 {formatNaira(activeUnitPrice)}
               </p>
-              {!overallSoldOut && activeStock > 0 && activeStock <= 3 && !missingOptionGroup && (
+              {!overallSoldOut && activeStock > 0 && activeStock <= lowStockLimit && !missingOptionGroup && (
                 <span className="text-xs font-semibold text-[#9C1F4C]">
                   Only {activeStock} left
                 </span>
@@ -1718,9 +1844,27 @@ export const ProductDetailView: React.FC<
             </button>
           </div>
 
-          <p className="text-xs text-[#7C5666]">
-            Dispatched from Abeokuta, Ogun State. Paystack card, bank transfer, and USSD accepted at checkout.
-          </p>
+          <div className="text-xs text-[#7C5666] space-y-1">
+            <p>
+              Dispatched from Abeokuta, Ogun State. Paystack card, bank transfer, and USSD accepted at checkout.
+            </p>
+            <p>
+              Returns accepted within {storeSettings?.returnWindowDays ?? 3} days of delivery if unused.{' '}
+              {storeSettings?.nonReturnableItems
+                ? `${storeSettings.nonReturnableItems}`
+                : ''}{' '}
+              <a
+                href="#/delivery"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate('#/delivery');
+                }}
+                className="text-[#D13069] hover:underline"
+              >
+                Delivery & return policy
+              </a>
+            </p>
+          </div>
         </div>
       </div>
 
@@ -2446,6 +2590,28 @@ export const AboutView: React.FC<{ onNavigate: (hash: string) => void }> = ({
 export const DeliveryView: React.FC<{ onNavigate: (hash: string) => void }> = ({
   onNavigate,
 }) => {
+  const { storeSettings } = useAuth();
+  const zones =
+    storeSettings?.deliveryZones && storeSettings.deliveryZones.length > 0
+      ? storeSettings.deliveryZones
+      : DELIVERY_ZONES;
+  const faultReportHours = Number(storeSettings?.faultReportHours ?? 48);
+  const returnWindowDays = Number(storeSettings?.returnWindowDays ?? 3);
+  const refundApprovalDays = Number(storeSettings?.refundApprovalDays ?? 2);
+  const nonReturnableItems =
+    storeSettings?.nonReturnableItems || CONFIG.nonReturnableItems;
+  const refundFeePolicy =
+    storeSettings?.refundProcessingFee || CONFIG.refundProcessingFee;
+  const customerPaysFee = storeSettings?.customerPaysFee ?? CONFIG.customerPaysFee;
+  const feePercent = Math.round(
+    Number(storeSettings?.paystackFeePercent ?? CONFIG.paystackFeePercent) * 10000
+  ) / 100; // stored as a fraction (0.015) -> shown as 1.5
+  const feeFlat = Number(storeSettings?.paystackFeeFlat ?? CONFIG.paystackFeeFlat);
+  const feeWaivedBelow = Number(
+    storeSettings?.paystackFeeFlatWaivedBelow ?? CONFIG.paystackFeeFlatWaivedBelow
+  );
+  const feeCap = Number(storeSettings?.paystackFeeCap ?? CONFIG.paystackFeeCap);
+
   return (
     <div className="max-w-[1000px] mx-auto px-4 sm:px-6 lg:px-8 py-12 lg:py-20 space-y-12">
       <div className="space-y-3 border-b border-[#F5C3D3] pb-6">
@@ -2473,7 +2639,7 @@ export const DeliveryView: React.FC<{ onNavigate: (hash: string) => void }> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F5C3D3] text-sm">
-              {DELIVERY_ZONES.map((zone) => (
+              {zones.map((zone) => (
                 <tr key={zone.id}>
                   <td className="py-4 pr-4 font-medium text-[#3A1626]">
                     {zone.name}
@@ -2493,13 +2659,16 @@ export const DeliveryView: React.FC<{ onNavigate: (hash: string) => void }> = ({
       <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="bg-[#FFF6F9] border border-[#F5C3D3] rounded-2xl p-6 space-y-3">
           <h2 className="font-display text-xl font-bold text-[#9C1F4C]">
-            Returns & Exchanges
+            Returns, Cancellations & Refunds
           </h2>
           <p className="text-sm text-[#3A1626] leading-relaxed">
-            If an item arrives damaged or differs from what you ordered, send us an unboxing photo on WhatsApp or Instagram within 48 hours of delivery. We will arrange a replacement or full refund at zero extra cost.
+            If an item arrives damaged, faulty, or different from what you ordered, report it through our complaints page or on WhatsApp within {faultReportHours} hours of delivery with photos. Unused items in original packaging can also be returned within {returnWindowDays} days.
           </p>
           <p className="text-sm text-[#7C5666] leading-relaxed">
-            For hygiene reasons, hair accessories and used tumblers cannot be exchanged unless faulty on arrival.
+            <strong>Non-returnable items:</strong> {nonReturnableItems}
+          </p>
+          <p className="text-xs text-[#7C5666] leading-relaxed">
+            <strong>Cancellations & refund timing:</strong> Orders not yet shipped or marked ready for pickup can be cancelled from your order page (or via the complaints form for guest orders). Approved refunds are initiated within {refundApprovalDays} working days.
           </p>
         </div>
 
@@ -2508,19 +2677,30 @@ export const DeliveryView: React.FC<{ onNavigate: (hash: string) => void }> = ({
             Paystack Processing Fee & Terms
           </h2>
           <p className="text-sm text-[#3A1626] leading-relaxed">
-            Checkout runs exclusively through Paystack (Card, Bank Transfer, and USSD). Customers pay Paystack’s local processing fee (1.5% + ₦100, with the ₦100 waived on totals under ₦2,500 and total fee capped at ₦2,000), shown transparently on its own Payment processing fee line before you pay—including studio pickup orders.
+            {customerPaysFee
+              ? `Checkout runs exclusively through Paystack (Card, Bank Transfer, and USSD). Customers pay Paystack’s local processing fee (${feePercent}% + ${formatNaira(feeFlat)}, with the ${formatNaira(feeFlat)} waived on totals under ${formatNaira(feeWaivedBelow)} and total fee capped at ${formatNaira(feeCap)}), shown transparently on its own Payment processing fee line before you pay—including studio pickup orders.`
+              : 'Checkout runs exclusively through Paystack (Card, Bank Transfer, and USSD). Processing fees are currently covered by Bamsthetics.ng.'}
           </p>
           <p className="text-xs text-[#7C5666] leading-relaxed">
-            Because Paystack collects this processing fee directly on transactions, refunds cover your item price unless Paystack also reverses the fee for an order fault on our side.
+            {refundFeePolicy}
           </p>
-          <button
-            type="button"
-            onClick={() => onNavigate('#/shop')}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-[#D13069] hover:text-[#9C1F4C] hover:underline pt-1 cursor-pointer"
-          >
-            <span>Return to shop</span>
-            <ArrowRight className="w-4 h-4" aria-hidden="true" />
-          </button>
+          <div className="flex flex-wrap gap-4 pt-1">
+            <button
+              type="button"
+              onClick={() => onNavigate('#/terms')}
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-[#D13069] hover:text-[#9C1F4C] hover:underline cursor-pointer"
+            >
+              <span>Terms of use</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('#/shop')}
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-[#D13069] hover:text-[#9C1F4C] hover:underline cursor-pointer"
+            >
+              <span>Return to shop</span>
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       </section>
     </div>
