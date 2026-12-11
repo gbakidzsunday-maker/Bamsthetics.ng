@@ -1,0 +1,6 @@
+{
+  "name": "Bamsthetics.ng",
+  "description": "Pretty things for pretty lives — Abeokuta's curated shop for cute accessories, bags, totes, bottles, mini books, and purses.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
