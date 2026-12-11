@@ -16,6 +16,7 @@ import {
   PRODUCTS,
   Product,
   SavedAddress,
+  StoreSettings,
   TransactionRecord,
   apiFetch,
 } from '../data/store';
@@ -37,6 +38,10 @@ interface AuthContextValue {
   authReady: boolean;
   categories: Category[];
   products: Product[];
+  storeSettings: Partial<StoreSettings> | null;
+  isOnline: boolean;
+  sessionExpiredNotice: boolean;
+  catalogError: string | null;
   wishlistIds: string[];
   orders: OrderRecord[];
   transactions: TransactionRecord[];
@@ -46,10 +51,13 @@ interface AuthContextValue {
   returnToHash: string;
   showToast: (msg: string) => void;
   dismissToast: () => void;
+  clearSessionExpiredNotice: () => void;
   setReturnToHash: (hash: string) => void;
   setGuestPrefill: (stage: GuestPrefillStage | null) => void;
   refreshCatalog: () => Promise<void>;
+  refreshStoreConfig: () => Promise<void>;
   refreshAccountData: () => Promise<void>;
+  refreshUser: () => Promise<void>;
   registerAccount: (input: {
     fullName: string;
     email: string;
@@ -153,6 +161,16 @@ interface AuthContextValue {
     email: string;
     amountNaira: number;
   }) => Promise<void>;
+  recordFailedTransaction: (payload: {
+    reference: string;
+    email: string;
+    amountNaira: number;
+    reason?: string;
+  }) => Promise<void>;
+  requestOrderCancellation: (
+    orderId: string,
+    reason?: string
+  ) => Promise<{ ok: boolean; order?: OrderRecord; error?: string }>;
   uploadComplaintPhoto: (
     file: File
   ) => Promise<{ ok: boolean; url?: string; error?: string }>;
@@ -199,6 +217,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const [authReady, setAuthReady] = useState(false);
   const [categories, setCategories] = useState<Category[]>(CATEGORIES);
   const [products, setProducts] = useState<Product[]>(PRODUCTS);
+  const [storeSettings, setStoreSettings] = useState<Partial<StoreSettings> | null>(
+    null
+  );
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+  );
+  const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [guestWishlist, setGuestWishlist] = useState<string[]>(readGuestWishlist);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
@@ -214,6 +240,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   const dismissToast = useCallback(() => setToastMessage(null), []);
+  const clearSessionExpiredNotice = useCallback(
+    () => setSessionExpiredNotice(false),
+    []
+  );
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -225,7 +255,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     writeGuestWishlist(guestWishlist);
   }, [guestWishlist]);
 
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    const onSessionExpired = () => {
+      setUser(null);
+      setOrders([]);
+      setTransactions([]);
+      setComplaints([]);
+      setSessionExpiredNotice(true);
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('bamsthetics:session-expired', onSessionExpired);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('bamsthetics:session-expired', onSessionExpired);
+    };
+  }, []);
+
+  const refreshStoreConfig = useCallback(async () => {
+    const cfgRes = await apiFetch<{ settings: Partial<StoreSettings> }>(
+      '/store-config'
+    );
+    if (cfgRes.ok && cfgRes.data?.settings) {
+      setStoreSettings(cfgRes.data.settings);
+    }
+  }, []);
+
   const refreshCatalog = useCallback(async () => {
+    setCatalogError(null);
     const [catRes, prodRes] = await Promise.all([
       apiFetch<{ categories: Category[] }>('/categories'),
       apiFetch<{ products: Product[] }>('/products'),
@@ -235,6 +295,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     }
     if (prodRes.ok && prodRes.data?.products) {
       setProducts(prodRes.data.products);
+    } else if (!prodRes.ok) {
+      setCatalogError(
+        prodRes.error || 'Could not load the latest store items. Please try again.'
+      );
     }
   }, []);
 
@@ -254,7 +318,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   useEffect(() => {
     let active = true;
     async function init() {
-      await refreshCatalog();
+      await Promise.all([refreshCatalog(), refreshStoreConfig()]);
       const meRes = await apiFetch<{ user: CustomerAccount | null }>('/me');
       if (!active) return;
       if (meRes.ok && meRes.data?.user) {
@@ -267,7 +331,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => {
       active = false;
     };
-  }, [refreshCatalog, refreshAccountData]);
+  }, [refreshCatalog, refreshStoreConfig, refreshAccountData]);
 
   const wishlistIds = useMemo(
     () => (user ? user.wishlist : guestWishlist),
@@ -319,6 +383,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         registeredUser = { ...registeredUser, wishlist: merged };
       }
       setUser(registeredUser);
+      setSessionExpiredNotice(false);
       setGuestPrefill(null);
       await refreshAccountData();
       showToast('Account created');
@@ -342,6 +407,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         loggedInUser = { ...loggedInUser, wishlist: merged };
       }
       setUser(loggedInUser);
+      setSessionExpiredNotice(false);
       await refreshAccountData();
       return { ok: true };
     },
@@ -687,6 +753,50 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     [user, refreshAccountData]
   );
 
+  const recordFailedTransaction = useCallback(
+    async (payload: {
+      reference: string;
+      email: string;
+      amountNaira: number;
+      reason?: string;
+    }) => {
+      await apiFetch('/transactions/failed', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (user) {
+        await refreshAccountData();
+      }
+    },
+    [user, refreshAccountData]
+  );
+
+  const requestOrderCancellation = useCallback(
+    async (orderId: string, reason = '') => {
+      const res = await apiFetch<{ order: OrderRecord }>(
+        `/me/orders/${encodeURIComponent(orderId)}/cancel-request`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ reason }),
+        }
+      );
+      if (!res.ok || !res.data?.order) {
+        return {
+          ok: false,
+          error: res.error ?? 'Could not submit cancellation request.',
+        };
+      }
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.orderNumber === res.data!.order.orderNumber ? res.data!.order : o
+        )
+      );
+      showToast('Cancellation request sent');
+      return { ok: true, order: res.data.order };
+    },
+    [showToast]
+  );
+
   const uploadComplaintPhoto = useCallback(async (file: File) => {
     if (!['image/jpeg', 'image/png'].includes(file.type)) {
       return { ok: false, error: 'Only JPG or PNG images are allowed.' };
@@ -762,11 +872,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     [showToast]
   );
 
+  const refreshUser = useCallback(async () => {
+    const meRes = await apiFetch<{ user: CustomerAccount | null }>('/me');
+    if (meRes.ok && meRes.data?.user) {
+      setUser(meRes.data.user);
+      await refreshAccountData();
+    }
+  }, [refreshAccountData]);
+
   const value: AuthContextValue = {
     user,
     authReady,
     categories,
     products,
+    storeSettings,
+    isOnline,
+    sessionExpiredNotice,
+    catalogError,
     wishlistIds,
     orders,
     transactions,
@@ -776,10 +898,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     returnToHash,
     showToast,
     dismissToast,
+    clearSessionExpiredNotice,
     setReturnToHash,
     setGuestPrefill,
     refreshCatalog,
+    refreshStoreConfig,
     refreshAccountData,
+    refreshUser,
     registerAccount,
     loginAccount,
     logout,
@@ -798,6 +923,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     validateCheckout,
     verifyCheckoutOrder,
     recordAbandonedTransaction,
+    recordFailedTransaction,
+    requestOrderCancellation,
     uploadComplaintPhoto,
     submitComplaint,
     replyToComplaint,
