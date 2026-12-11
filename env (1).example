@@ -1,0 +1,19 @@
+# ---------------------------------------------------------------
+# Bamsthetics.ng frontend environment variables
+# Copy this file to .env.local and fill in the values.
+# Only variables starting with VITE_ are visible to the browser.
+# Never put secret keys (e.g. Paystack secret key) in this file.
+# ---------------------------------------------------------------
+
+# Base URL of the FastAPI backend (no trailing slash).
+# Local development:  http://localhost:8000
+# Production example: https://api.bamsthetics.ng
+VITE_API_BASE_URL="http://localhost:8000"
+
+# Paystack PUBLIC key (pk_test_... or pk_live_...). Optional.
+# When empty, checkout shows "Payments are not set up yet."
+VITE_PAYSTACK_PUBLIC_KEY=""
+
+# Optional analytics IDs (only loaded after the visitor accepts cookies)
+VITE_GA_MEASUREMENT_ID=""
+VITE_META_PIXEL_ID=""
