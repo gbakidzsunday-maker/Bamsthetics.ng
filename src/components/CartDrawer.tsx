@@ -30,6 +30,7 @@ import {
   resolveDeliveryZoneForAddress,
   resolveProductUnitPrice,
 } from '../data/store';
+import { trackBeginCheckout, trackPurchase } from '../data/analytics';
 import { ProductImage } from './BrandMark';
 
 declare global {
@@ -47,6 +48,34 @@ declare global {
       }) => { openIframe: () => void };
     };
   }
+}
+
+function loadPaystackInlineScript(): Promise<void> {
+  if (typeof window !== 'undefined' && window.PaystackPop) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const existing = document.getElementById('paystack-inline-js') as HTMLScriptElement | null;
+    if (existing) {
+      if (window.PaystackPop) {
+        resolve();
+        return;
+      }
+      existing.addEventListener('load', () => resolve(), { once: true });
+      existing.addEventListener('error', () => reject(new Error('load_failed')), { once: true });
+      return;
+    }
+    const script = document.createElement('script');
+    script.id = 'paystack-inline-js';
+    script.src = 'https://js.paystack.co/v1/inline.js';
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      script.remove();
+      reject(new Error('load_failed'));
+    };
+    document.head.appendChild(script);
+  });
 }
 
 export type DrawerView = 'cart' | 'checkout' | 'paystack-modal' | 'success';
@@ -106,12 +135,15 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const {
     user,
     products,
+    storeSettings,
+    isOnline,
     refreshCatalog,
     addOrUpdateAddress,
     validatePromoCode,
     validateCheckout,
     verifyCheckoutOrder,
     recordAbandonedTransaction,
+    recordFailedTransaction,
     setReturnToHash,
     setGuestPrefill,
   } = useAuth();
@@ -171,6 +203,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   );
   const [openingPaystack, setOpeningPaystack] = useState(false);
   const [processingPay, setProcessingPay] = useState(false);
+  const [paystackLoadError, setPaystackLoadError] = useState(false);
+  const [soldOutConflict, setSoldOutConflict] = useState(false);
   const [completedOrder, setCompletedOrder] = useState<OrderRecord | null>(null);
   const [lastCheckoutAddress, setLastCheckoutAddress] = useState<{
     street: string;
@@ -316,7 +350,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const discountedSubtotal = Math.max(0, subtotalNaira - discountNaira);
   const baseOrderNaira = discountedSubtotal + deliveryFeeNaira;
   const paystackFeeNaira =
-    detailedItems.length > 0 ? calculatePaystackFee(baseOrderNaira) : 0;
+    detailedItems.length > 0
+      ? calculatePaystackFee(baseOrderNaira, storeSettings || undefined)
+      : 0;
   const totalNaira = baseOrderNaira + paystackFeeNaira;
 
   useEffect(() => {
@@ -395,17 +431,58 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     setPromoInput('');
   };
 
+  const handleRemoveUnavailableItems = () => {
+    for (const d of detailedItems) {
+      if (d.missingProduct || d.soldOut || d.overStock) {
+        onRemoveItem(d.productId, d.variant, d.variantId);
+      }
+    }
+    setSoldOutConflict(false);
+    setErrorMsg('');
+  };
+
+  const handleOpenCheckoutView = () => {
+    setErrorMsg('');
+    setPaystackLoadError(false);
+    setSoldOutConflict(false);
+    trackBeginCheckout({
+      valueNaira: totalNaira,
+      items: detailedItems
+        .filter((d) => !d.missingProduct)
+        .map((d) => ({
+          id: d.product.id,
+          name: d.product.name,
+          priceNaira: d.unitPriceNaira,
+          quantity: d.quantity,
+        })),
+    });
+    setView('checkout');
+  };
+
   const handleProceedToPaystack = async (e: React.FormEvent) => {
     e.preventDefault();
     if (openingPaystack || processingPay) return;
+
+    if (!isOnline) {
+      setErrorMsg("You're offline. Your cart is saved.");
+      return;
+    }
+
+    setPaystackLoadError(false);
+    setSoldOutConflict(false);
 
     if (detailedItems.length === 0) {
       setErrorMsg('Your cart is empty. Find something pretty.');
       return;
     }
     if (hasUnavailableItems) {
-      setErrorMsg('Please remove or adjust unavailable items in your cart.');
-      setView('cart');
+      setSoldOutConflict(true);
+      const firstBad = detailedItems.find((d) => d.missingProduct || d.soldOut);
+      setErrorMsg(
+        firstBad?.product?.name
+          ? `${firstBad.product.name} just sold out. Remove it to continue.`
+          : 'Please remove or adjust unavailable items in your cart.'
+      );
       return;
     }
 
@@ -604,6 +681,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     });
     if (!valRes.ok || !valRes.data) {
       setOpeningPaystack(false);
+      if (valRes.status === 409) {
+        setSoldOutConflict(true);
+      }
       setErrorMsg(valRes.error || 'Some items in your cart are unavailable.');
       void refreshCatalog();
       return;
@@ -669,9 +749,28 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     const publicKey = CONFIG.paystackPublicKey;
     if (
       publicKey &&
-      (publicKey.startsWith('pk_live_') || publicKey.startsWith('pk_test_')) &&
-      window.PaystackPop
+      (publicKey.startsWith('pk_live_') || publicKey.startsWith('pk_test_'))
     ) {
+      try {
+        await loadPaystackInlineScript();
+      } catch {
+        setOpeningPaystack(false);
+        setPaystackLoadError(true);
+        setErrorMsg(
+          'Payments could not load. Check your connection and refresh the page.'
+        );
+        return;
+      }
+
+      if (!window.PaystackPop) {
+        setOpeningPaystack(false);
+        setPaystackLoadError(true);
+        setErrorMsg(
+          'Payments could not load. Check your connection and refresh the page.'
+        );
+        return;
+      }
+
       try {
         const handler = window.PaystackPop.setup({
           key: publicKey,
@@ -690,11 +789,28 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             }).then((res) => {
               setProcessingPay(false);
               if (!res.ok || !res.order) {
+                void recordFailedTransaction({
+                  reference: response.reference || checkoutPayload.reference,
+                  email: checkoutPayload.email,
+                  amountNaira: verifiedTotalNaira,
+                  reason: res.error || 'Verification failed',
+                });
                 setErrorMsg(
                   res.error ?? 'Paystack payment could not be verified.'
                 );
                 return;
               }
+              trackPurchase({
+                orderNumber: res.order.orderNumber,
+                totalNaira: res.order.totalNaira,
+                deliveryFeeNaira: res.order.deliveryFeeNaira,
+                items: res.order.items.map((i) => ({
+                  id: i.productId,
+                  name: i.name,
+                  priceNaira: i.unitPriceNaira,
+                  quantity: i.quantity,
+                })),
+              });
               setCompletedOrder(res.order);
               onClearCart();
               setView('success');
@@ -713,6 +829,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         handler.openIframe();
       } catch {
         setOpeningPaystack(false);
+        void recordFailedTransaction({
+          reference: checkoutPayload.reference,
+          email: checkoutPayload.email,
+          amountNaira: verifiedTotalNaira,
+          reason: 'Failed to launch Paystack iframe',
+        });
         setErrorMsg('Could not open Paystack checkout. Please try again.');
       }
       return;
@@ -732,6 +854,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
   const handleConfirmPreviewPayment = async () => {
     if (!pendingDraft) return;
+    if (!isOnline) {
+      setErrorMsg("You're offline. Your cart is saved.");
+      return;
+    }
     setErrorMsg('');
     setProcessingPay(true);
     const res = await verifyCheckoutOrder({
@@ -740,9 +866,26 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     });
     setProcessingPay(false);
     if (!res.ok || !res.order) {
+      void recordFailedTransaction({
+        reference: pendingDraft.reference,
+        email: pendingDraft.email,
+        amountNaira: pendingDraft.totalNaira,
+        reason: res.error || 'Checkout verification failed',
+      });
       setErrorMsg(`Error: ${res.error ?? 'Could not complete order.'}`);
       return;
     }
+    trackPurchase({
+      orderNumber: res.order.orderNumber,
+      totalNaira: res.order.totalNaira,
+      deliveryFeeNaira: res.order.deliveryFeeNaira,
+      items: res.order.items.map((i) => ({
+        id: i.productId,
+        name: i.name,
+        priceNaira: i.unitPriceNaira,
+        quantity: i.quantity,
+      })),
+    });
     setCompletedOrder(res.order);
     onClearCart();
     setView('success');
@@ -1633,12 +1776,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       </button>
                     </span>
                     <span className="tabular-nums text-[#3A1626]">
-                      {formatNaira(paystackFeeNaira)}
+                      {storeSettings?.customerPaysFee === false
+                        ? 'Included'
+                        : formatNaira(paystackFeeNaira)}
                     </span>
                   </div>
                   {showFeeInfo && (
                     <p className="mt-1.5 text-xs text-[#7C5666] bg-[#FCE7EE] border border-[#F5C3D3] rounded-xl px-3 py-2">
-                      {CONFIG.paystackFeeInfoNote}
+                      {storeSettings?.paystackFeeInfoNote || CONFIG.paystackFeeInfoNote}
                     </p>
                   )}
                 </div>
@@ -1874,34 +2019,98 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             <p className="text-xs text-[#7C5666]">
               Delivery and payment fee are added at checkout
             </p>
+            {!isOnline && (
+              <p className="text-xs font-medium text-[#9C1F4C]">
+                You’re offline. Your cart is saved.
+              </p>
+            )}
             <button
               type="button"
-              disabled={hasUnavailableItems}
-              onClick={() => setView('checkout')}
+              disabled={hasUnavailableItems || !isOnline}
+              onClick={handleOpenCheckoutView}
               className="w-full py-3.5 min-h-[48px] rounded-full bg-[#D13069] hover:bg-[#9C1F4C] disabled:bg-[#F5C3D3] disabled:text-[#7C5666] disabled:cursor-not-allowed text-white font-medium text-base transition-colors cursor-pointer"
             >
-              {hasUnavailableItems ? 'Update unavailable items to check out' : 'Checkout'}
+              {!isOnline
+                ? 'Offline — connect to check out'
+                : hasUnavailableItems
+                  ? 'Update unavailable items to check out'
+                  : 'Checkout'}
             </button>
           </div>
         )}
 
         {view === 'checkout' && (
-          <div className="p-5 border-t border-[#F5C3D3] bg-[#FCE7EE] space-y-2">
+          <div className="p-5 border-t border-[#F5C3D3] bg-[#FCE7EE] space-y-2.5">
+            {errorMsg && (
+              <div
+                role="alert"
+                className="flex flex-col gap-2 p-3 rounded-xl bg-[#FFF6F9] border border-[#9C1F4C]/35 text-xs text-[#9C1F4C] font-medium"
+              >
+                <span>{errorMsg}</span>
+                {paystackLoadError && (
+                  <button
+                    type="button"
+                    onClick={() => window.location.reload()}
+                    className="self-start px-3 py-1.5 rounded-full bg-[#D13069] text-white text-xs font-medium cursor-pointer"
+                  >
+                    Refresh page
+                  </button>
+                )}
+                {soldOutConflict && hasUnavailableItems && (
+                  <button
+                    type="button"
+                    onClick={handleRemoveUnavailableItems}
+                    className="self-start px-3 py-1.5 rounded-full bg-[#D13069] text-white text-xs font-medium cursor-pointer"
+                  >
+                    Remove unavailable items
+                  </button>
+                )}
+              </div>
+            )}
             <button
               type="submit"
               form="checkout-form"
-              disabled={openingPaystack || processingPay}
-              className="w-full inline-flex items-center justify-center gap-2 py-3.5 min-h-[48px] rounded-full bg-[#D13069] hover:bg-[#9C1F4C] disabled:opacity-75 text-white font-medium text-base transition-colors cursor-pointer"
+              disabled={openingPaystack || processingPay || !isOnline}
+              className="w-full inline-flex items-center justify-center gap-2 py-3.5 min-h-[48px] rounded-full bg-[#D13069] hover:bg-[#9C1F4C] disabled:opacity-75 disabled:cursor-not-allowed text-white font-medium text-base transition-colors cursor-pointer"
             >
               <Lock className="w-4 h-4" aria-hidden="true" />
               <span>
-                {openingPaystack || processingPay
-                  ? 'Opening Paystack…'
-                  : `Pay ${formatNaira(totalNaira)} with Paystack`}
+                {!isOnline
+                  ? 'Offline — connect to pay'
+                  : openingPaystack || processingPay
+                    ? 'Opening Paystack…'
+                    : `Pay ${formatNaira(totalNaira)} with Paystack`}
               </span>
             </button>
             <p className="text-[11px] text-center text-[#7C5666]">
               Card, Bank Transfer & USSD · Secured by Paystack
+            </p>
+            <p className="text-[11px] text-center text-[#7C5666]">
+              By continuing you agree to our{' '}
+              <a
+                href="#/terms"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onClose();
+                  onNavigate('#/terms');
+                }}
+                className="text-[#D13069] hover:underline"
+              >
+                Terms
+              </a>{' '}
+              and{' '}
+              <a
+                href="#/privacy"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onClose();
+                  onNavigate('#/privacy');
+                }}
+                className="text-[#D13069] hover:underline"
+              >
+                Privacy policy
+              </a>
+              .
             </p>
           </div>
         )}
@@ -1910,13 +2119,15 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           <div className="p-5 border-t border-[#F5C3D3] bg-[#FCE7EE] space-y-2.5">
             <button
               type="button"
-              disabled={processingPay}
+              disabled={processingPay || !isOnline}
               onClick={handleConfirmPreviewPayment}
               className="w-full py-3.5 min-h-[48px] rounded-full bg-[#D13069] hover:bg-[#9C1F4C] disabled:opacity-70 text-white font-medium text-base transition-colors cursor-pointer"
             >
-              {processingPay
-                ? 'Opening Paystack…'
-                : `Authorize ${formatNaira(pendingDraft.totalNaira)} (${payChannel})`}
+              {!isOnline
+                ? 'Offline — connect to pay'
+                : processingPay
+                  ? 'Opening Paystack…'
+                  : `Authorize ${formatNaira(pendingDraft.totalNaira)} (${payChannel})`}
             </button>
             {!CONFIG.paystackPublicKey && (
               <p className="text-[11px] text-center text-[#7C5666]">
