@@ -20,8 +20,9 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   onOpenProduct,
   onQuickAdd,
 }) => {
-  const { isInWishlist, toggleWishlist } = useAuth();
+  const { isInWishlist, toggleWishlist, storeSettings } = useAuth();
   const [justAdded, setJustAdded] = useState(false);
+  const lowStockLimit = Number(storeSettings?.lowStockThreshold ?? 3);
   const saved = isInWishlist(product.id);
   const soldOut = isProductSoldOut(product);
   const availableStock = getProductAvailableStock(product);
@@ -36,7 +37,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 
   const handleQuickAdd = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (soldOut) return;
+    if (soldOut || justAdded) return;
     onQuickAdd(product);
     setJustAdded(true);
     window.setTimeout(() => setJustAdded(false), 1200);
@@ -127,7 +128,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             )}
           </div>
 
-          {!soldOut && availableStock > 0 && availableStock <= 3 && (
+          {!soldOut && availableStock > 0 && availableStock <= lowStockLimit && (
             <p className="text-xs font-medium text-[#9C1F4C]">
               Only {availableStock} left
             </p>
@@ -161,4 +162,3 @@ export const ProductCard: React.FC<ProductCardProps> = ({
     </article>
   );
 };
-
