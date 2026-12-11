@@ -18,10 +18,13 @@ export type AppRoute =
   | { page: 'about' }
   | { page: 'delivery' }
   | { page: 'contact' }
+  | { page: 'terms' }
+  | { page: 'privacy' }
   | { page: 'register' }
   | { page: 'login' }
   | { page: 'forgot-password' }
   | { page: 'reset-password'; token?: string }
+  | { page: 'confirm-email'; token?: string }
   | { page: 'admin' }
   | { page: 'account' }
   | { page: 'profile' }
@@ -699,4 +702,3 @@ export const Header: React.FC<HeaderProps> = ({
     </header>
   );
 };
-
