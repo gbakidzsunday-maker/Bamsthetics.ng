@@ -7,6 +7,7 @@ import {
 } from './components/AccountLayout';
 import { AdminDashboard } from './components/AdminDashboard';
 import {
+  ConfirmEmailView,
   ForgotPasswordView,
   LoginView,
   RegisterView,
@@ -22,6 +23,7 @@ import {
 } from './components/CustomerRecordsPages';
 import { Footer } from './components/Footer';
 import { AppRoute, Header } from './components/Header';
+import { CookieBanner, PrivacyView, TermsView } from './components/LegalPages';
 import {
   AboutView,
   CategoryView,
@@ -34,15 +36,34 @@ import {
 import { Toast } from './components/Toast';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import {
+  captureUtmParams,
+  initAnalyticsIfConsented,
+  trackAddToCart,
+  trackPageView,
+} from './data/analytics';
+import { applyPageSeo } from './data/seo';
+import {
   CartItem,
   Product,
-  StoreSettings,
-  apiFetch,
+  getCategoryBySlug,
   getProductAvailableStock,
   getProductById,
+  resolveProductUnitPrice,
 } from './data/store';
 
 const CART_STORAGE_KEY = 'bamsthetics_cart_v1';
+
+const PROTECTED_PAGES = new Set([
+  'account',
+  'profile',
+  'addresses',
+  'settings',
+  'orders',
+  'order-detail',
+  'wishlist',
+  'transactions',
+  'complaints',
+]);
 
 function getInitialHash(): string {
   if (window.location.hash) {
@@ -55,6 +76,12 @@ function getInitialHash(): string {
   }
   if (
     path === '/shop' ||
+    path === '/terms' ||
+    path === '/privacy' ||
+    path === '/delivery' ||
+    path === '/about' ||
+    path === '/contact' ||
+    path === '/confirm-email' ||
     path.startsWith('/category/') ||
     path.startsWith('/product/')
   ) {
@@ -83,11 +110,16 @@ function parseHashRoute(rawHash: string): AppRoute {
   if (cleaned === '/about') return { page: 'about' };
   if (cleaned === '/delivery') return { page: 'delivery' };
   if (cleaned === '/contact') return { page: 'contact' };
+  if (cleaned === '/terms') return { page: 'terms' };
+  if (cleaned === '/privacy') return { page: 'privacy' };
   if (cleaned === '/register') return { page: 'register' };
   if (cleaned === '/login') return { page: 'login' };
   if (cleaned === '/forgot-password') return { page: 'forgot-password' };
   if (cleaned === '/reset-password') {
     return { page: 'reset-password', token: query.get('token') || undefined };
+  }
+  if (cleaned === '/confirm-email') {
+    return { page: 'confirm-email', token: query.get('token') || undefined };
   }
   if (cleaned === '/admin' || cleaned === '/admin/login') return { page: 'admin' };
   if (cleaned === '/account') return { page: 'account' };
@@ -146,48 +178,156 @@ function loadInitialCart(): CartItem[] {
 }
 
 function StorefrontShell() {
-  const { products, toastMessage, dismissToast, showToast } = useAuth();
+  const {
+    categories,
+    products,
+    storeSettings,
+    isOnline,
+    sessionExpiredNotice,
+    toastMessage,
+    dismissToast,
+    showToast,
+    setReturnToHash,
+  } = useAuth();
   const [hash, setHash] = useState<string>(getInitialHash);
   const [cart, setCart] = useState<CartItem[]>(loadInitialCart);
   const [cartOpen, setCartOpen] = useState(false);
   const [shopScrollTick, setShopScrollTick] = useState(0);
   const [cartPulseTick, setCartPulseTick] = useState(0);
-  const [storeConfig, setStoreConfig] = useState<Partial<StoreSettings> | null>(null);
+  const [cookieBannerOpen, setCookieBannerOpen] = useState(false);
 
   const route = useMemo(() => parseHashRoute(hash), [hash]);
   const isAdminRoute = route.page === 'admin';
 
   useEffect(() => {
+    captureUtmParams();
+  }, []);
+
+  useEffect(() => {
     const onHashChange = () => {
       setHash(window.location.hash || '#/');
+      captureUtmParams();
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  // Load announcement & holiday banner settings
+  // Initialize GA4 & Meta Pixel strictly when cookie consent has been accepted
   useEffect(() => {
-    apiFetch<{ settings: Partial<StoreSettings> }>('/store-config').then((res) => {
-      if (res.ok && res.data?.settings) {
-        setStoreConfig(res.data.settings);
-      }
-    });
-  }, [isAdminRoute]);
+    const runInit = () => {
+      initAnalyticsIfConsented({
+        gaMeasurementId: storeSettings?.gaMeasurementId,
+        metaPixelId: storeSettings?.metaPixelId,
+      });
+    };
+    runInit();
+    window.addEventListener('bamsthetics:consent-changed', runInit);
+    return () => {
+      window.removeEventListener('bamsthetics:consent-changed', runInit);
+    };
+  }, [storeSettings?.gaMeasurementId, storeSettings?.metaPixelId]);
 
-  // Add robots noindex meta tag dynamically on admin routes
+  // Redirect to login when an active session expires on a protected page
   useEffect(() => {
-    let meta = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
-    if (isAdminRoute) {
-      if (!meta) {
-        meta = document.createElement('meta');
-        meta.name = 'robots';
-        document.head.appendChild(meta);
-      }
-      meta.content = 'noindex, nofollow';
-    } else if (meta) {
-      meta.remove();
+    if (sessionExpiredNotice && PROTECTED_PAGES.has(route.page)) {
+      setReturnToHash(hash);
+      window.location.hash = '#/login';
     }
-  }, [isAdminRoute]);
+  }, [sessionExpiredNotice, route.page, hash, setReturnToHash]);
+
+  // Dynamic page titles, meta descriptions, canonical links, OG tags & noindex rules
+  useEffect(() => {
+    if (route.page === 'product') {
+      // Handled directly inside ProductDetailView with Product JSON-LD
+      return;
+    }
+
+    let title = 'Bamsthetics.ng — Pretty Things for Pretty Lives';
+    let description =
+      'Curated cute bags, insulated tumblers, mini books, vanity purses, and accessories from Abeokuta, Ogun State.';
+    let canonicalPath = '/';
+    let noindex = false;
+    let ogImage = '/og-image.svg';
+
+    if (route.page === 'home') {
+      if (route.isShop) {
+        title = 'Shop All Aesthetics';
+        description =
+          'Browse bags, totes, insulated bottles, mini books, purses, and hair accessories from Bamsthetics.ng.';
+        canonicalPath = '/shop';
+      }
+    } else if (route.page === 'category') {
+      const cat = getCategoryBySlug(route.slug, categories);
+      title = cat?.name || route.slug;
+      description =
+        cat?.description ||
+        `Shop ${cat?.name || route.slug} at Bamsthetics.ng — Abeokuta, Ogun State.`;
+      canonicalPath = `/category/${route.slug}`;
+      if (cat?.image) ogImage = cat.image;
+    } else if (route.page === 'about') {
+      title = 'About Us';
+      description =
+        'Meet Bamsthetics.ng, your Abeokuta-based boutique for cohesive, gift-ready aesthetic accessories.';
+      canonicalPath = '/about';
+    } else if (route.page === 'delivery') {
+      title = 'Delivery & Returns';
+      description =
+        'Abeokuta pickup, Ogun & Lagos rider dispatch, interstate delivery fees, returns, and Paystack processing fees.';
+      canonicalPath = '/delivery';
+    } else if (route.page === 'contact') {
+      title = 'Contact Us';
+      description =
+        'Reach Bamsthetics.ng in Abeokuta on Instagram, WhatsApp, or email for sizing, gifting, and order help.';
+      canonicalPath = '/contact';
+    } else if (route.page === 'terms') {
+      title = 'Terms of Use';
+      description =
+        'Terms covering ordering, Paystack processing fees, delivery, cancellations, returns, and complaints at Bamsthetics.ng.';
+      canonicalPath = '/terms';
+    } else if (route.page === 'privacy') {
+      title = 'Privacy Policy';
+      description =
+        'How Bamsthetics.ng collects, uses, and protects your personal details under the Nigeria Data Protection Act 2023.';
+      canonicalPath = '/privacy';
+    } else if (route.page === 'not-found') {
+      title = 'Page Not Found';
+      canonicalPath = '/';
+      noindex = true;
+    } else {
+      noindex = true;
+      canonicalPath = `/${route.page}`;
+      const labelMap: Record<string, string> = {
+        admin: 'Store Admin',
+        account: 'My Account',
+        profile: 'Profile',
+        addresses: 'Delivery Addresses',
+        settings: 'Account Settings',
+        orders: 'My Orders',
+        'order-detail': `Order #${'orderId' in route ? route.orderId : ''}`,
+        wishlist: 'Saved Wishlist',
+        transactions: 'Transactions',
+        complaints: 'Help & Complaints',
+        login: 'Log In',
+        register: 'Create Account',
+        'forgot-password': 'Forgot Password',
+        'reset-password': 'Reset Password',
+        'confirm-email': 'Confirm Email',
+      };
+      title = labelMap[route.page] || 'Bamsthetics.ng';
+    }
+
+    applyPageSeo({
+      title,
+      description,
+      canonicalPath,
+      ogImage,
+      noindex,
+    });
+
+    if (!noindex) {
+      trackPageView(canonicalPath, title);
+    }
+  }, [route, categories]);
 
   useEffect(() => {
     try {
@@ -230,6 +370,10 @@ function StorefrontShell() {
         return;
       }
       const cap = Math.min(20, available);
+      const addedQty = Math.min(cap, Math.max(1, quantity));
+      const unitPrice = resolveProductUnitPrice(product, variantId || variant);
+      const cat = getCategoryBySlug(product.categorySlug, categories);
+
       setCart((prev) => {
         const idx = prev.findIndex(
           (item) =>
@@ -242,7 +386,7 @@ function StorefrontShell() {
           const updated = [...prev];
           updated[idx] = {
             ...updated[idx],
-            quantity: Math.min(cap, updated[idx].quantity + quantity),
+            quantity: Math.min(cap, updated[idx].quantity + addedQty),
           };
           return updated;
         }
@@ -252,13 +396,21 @@ function StorefrontShell() {
             productId: product.id,
             variant,
             variantId,
-            quantity: Math.min(cap, Math.max(1, quantity)),
+            quantity: addedQty,
           },
         ];
       });
       setCartPulseTick((t) => t + 1);
+      trackAddToCart({
+        id: product.id,
+        name: product.name,
+        category: cat?.name,
+        variant,
+        priceNaira: unitPrice,
+        quantity: addedQty,
+      });
     },
-    [showToast]
+    [showToast, categories]
   );
 
   const handleBuyAgain = useCallback(
@@ -333,12 +485,21 @@ function StorefrontShell() {
     );
   }
 
-  const topNotice = storeConfig?.holidayMode
-    ? storeConfig.holidayMessage
-    : storeConfig?.announcementBanner;
+  const topNotice = storeSettings?.holidayMode
+    ? storeSettings.holidayMessage
+    : storeSettings?.announcementBanner;
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FCE7EE] text-[#3A1626]">
+      {!isOnline && (
+        <div
+          role="status"
+          className="bg-[#3A1626] text-[#FFF6F9] text-xs font-medium text-center px-4 py-2"
+        >
+          You’re offline. Your cart is saved.
+        </div>
+      )}
+
       {topNotice && (
         <div className="bg-[#9C1F4C] text-[#FFF6F9] text-xs font-medium text-center px-4 py-2">
           {topNotice}
@@ -386,6 +547,8 @@ function StorefrontShell() {
         {route.page === 'about' && <AboutView onNavigate={navigate} />}
         {route.page === 'delivery' && <DeliveryView onNavigate={navigate} />}
         {route.page === 'contact' && <ContactView />}
+        {route.page === 'terms' && <TermsView onNavigate={navigate} />}
+        {route.page === 'privacy' && <PrivacyView onNavigate={navigate} />}
 
         {route.page === 'register' && <RegisterView onNavigate={navigate} />}
         {route.page === 'login' && <LoginView onNavigate={navigate} />}
@@ -394,6 +557,12 @@ function StorefrontShell() {
         )}
         {route.page === 'reset-password' && (
           <ResetPasswordView
+            initialToken={route.token}
+            onNavigate={navigate}
+          />
+        )}
+        {route.page === 'confirm-email' && (
+          <ConfirmEmailView
             initialToken={route.token}
             onNavigate={navigate}
           />
@@ -431,7 +600,10 @@ function StorefrontShell() {
         {route.page === 'not-found' && <NotFoundView onNavigate={navigate} />}
       </main>
 
-      <Footer onNavigate={navigate} />
+      <Footer
+        onNavigate={navigate}
+        onOpenCookieSettings={() => setCookieBannerOpen(true)}
+      />
 
       <CartDrawer
         isOpen={cartOpen}
@@ -441,6 +613,12 @@ function StorefrontShell() {
         onUpdateQty={handleUpdateQty}
         onRemoveItem={handleRemoveItem}
         onClearCart={handleClearCart}
+        onNavigate={navigate}
+      />
+
+      <CookieBanner
+        forceOpen={cookieBannerOpen}
+        onCloseForceOpen={() => setCookieBannerOpen(false)}
         onNavigate={navigate}
       />
 
