@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { ShoppingBag } from 'lucide-react';
 
 interface BrandMonogramProps {
   size?: 'sm' | 'md' | 'lg';
@@ -74,6 +73,8 @@ interface ProductImageProps {
   titleFallback: string;
   className?: string;
   loading?: 'lazy' | 'eager';
+  width?: number;
+  height?: number;
 }
 
 export const ProductImage: React.FC<ProductImageProps> = ({
@@ -82,18 +83,23 @@ export const ProductImage: React.FC<ProductImageProps> = ({
   titleFallback,
   className = '',
   loading = 'lazy',
+  width = 400,
+  height = 500,
 }) => {
   const [failed, setFailed] = useState(false);
+  const initialLetter =
+    (titleFallback || alt || 'B').trim().charAt(0).toUpperCase() || 'B';
 
   if (failed || !src) {
     return (
       <div
-        className={`w-full h-full flex flex-col items-center justify-center bg-[#F5C3D3] text-[#9C1F4C] p-6 text-center ${className}`}
+        className={`w-full h-full flex items-center justify-center bg-[#F5C3D3] text-[#9C1F4C] select-none ${className}`}
         role="img"
         aria-label={alt}
       >
-        <ShoppingBag className="w-8 h-8 mb-2 text-[#D13069]" aria-hidden="true" />
-        <span className="font-display text-sm font-semibold">{titleFallback}</span>
+        <span className="font-display text-5xl sm:text-6xl font-bold uppercase tracking-tight">
+          {initialLetter}
+        </span>
       </div>
     );
   }
@@ -102,6 +108,8 @@ export const ProductImage: React.FC<ProductImageProps> = ({
     <img
       src={src}
       alt={alt}
+      width={width}
+      height={height}
       loading={loading}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
