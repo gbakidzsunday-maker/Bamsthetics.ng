@@ -28,6 +28,7 @@ import {
   Category,
   ComplaintRecord,
   ComplaintStatus,
+  CONFIG,
   CustomerAccount,
   DeliveryZone,
   DiscountCodeRecord,
@@ -3458,7 +3459,7 @@ export const AdminNewsletterModule: React.FC = () => {
           </p>
         </div>
         <a
-          href="/api/admin/newsletter/export.csv"
+          href={`${CONFIG.API_BASE_URL}/admin/newsletter/export.csv`}
           className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg bg-[#D13069] hover:bg-[#9C1F4C] text-white text-sm font-medium"
         >
           <Download className="w-4 h-4" />
@@ -3675,6 +3676,219 @@ export const AdminSettingsModule: React.FC<{
               />
             </div>
           ))}
+        </div>
+      </div>
+
+      <div className="bg-[#FFF6F9] border border-[#F5C3D3] rounded-xl p-5 space-y-4">
+        <h3 className="font-display text-lg font-bold text-[#3A1626]">
+          Order, return & refund rules
+        </h3>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label className="block text-xs font-medium text-[#3A1626] mb-1">
+              Return window (days)
+            </label>
+            <input
+              type="number"
+              min={1}
+              value={settings.returnWindowDays ?? 3}
+              onChange={(e) =>
+                setSettings({ ...settings, returnWindowDays: Number(e.target.value) })
+              }
+              className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#3A1626] mb-1">
+              Report faulty/wrong items (hours)
+            </label>
+            <input
+              type="number"
+              min={1}
+              value={settings.faultReportHours ?? 48}
+              onChange={(e) =>
+                setSettings({ ...settings, faultReportHours: Number(e.target.value) })
+              }
+              className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#3A1626] mb-1">
+              Refund payout window (business days)
+            </label>
+            <input
+              type="number"
+              min={1}
+              value={settings.refundApprovalDays ?? 2}
+              onChange={(e) =>
+                setSettings({ ...settings, refundApprovalDays: Number(e.target.value) })
+              }
+              className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm"
+            />
+          </div>
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-[#3A1626] mb-1">
+            Non-returnable items note
+          </label>
+          <input
+            type="text"
+            value={settings.nonReturnableItems ?? ''}
+            onChange={(e) =>
+              setSettings({ ...settings, nonReturnableItems: e.target.value })
+            }
+            className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-[#3A1626] mb-1">
+            Refund fee policy summary
+          </label>
+          <input
+            type="text"
+            value={settings.refundProcessingFee ?? ''}
+            onChange={(e) =>
+              setSettings({ ...settings, refundProcessingFee: e.target.value })
+            }
+            className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-[#3A1626] mb-1">
+            Complaint reply time estimate
+          </label>
+          <input
+            type="text"
+            value={settings.complaintReplyEstimate ?? ''}
+            onChange={(e) =>
+              setSettings({ ...settings, complaintReplyEstimate: e.target.value })
+            }
+            className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm"
+          />
+        </div>
+      </div>
+
+      <div className="bg-[#FFF6F9] border border-[#F5C3D3] rounded-xl p-5 space-y-4">
+        <h3 className="font-display text-lg font-bold text-[#3A1626]">
+          Paystack fee, stock threshold & analytics
+        </h3>
+        <label className="inline-flex items-center gap-2 text-sm text-[#3A1626] cursor-pointer">
+          <input
+            type="checkbox"
+            checked={settings.customerPaysFee !== false}
+            onChange={(e) =>
+              setSettings({ ...settings, customerPaysFee: e.target.checked })
+            }
+            className="accent-[#D13069]"
+          />
+          <span>Customer pays Paystack processing fee at checkout</span>
+        </label>
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div>
+            <label className="block text-xs font-medium text-[#3A1626] mb-1">
+              Fee rate (e.g. 0.015)
+            </label>
+            <input
+              type="number"
+              step="0.001"
+              min={0}
+              max={0.2}
+              value={settings.paystackFeePercent ?? 0.015}
+              onChange={(e) =>
+                setSettings({ ...settings, paystackFeePercent: Number(e.target.value) })
+              }
+              className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#3A1626] mb-1">
+              Flat fee (₦)
+            </label>
+            <input
+              type="number"
+              min={0}
+              value={settings.paystackFeeFlat ?? 100}
+              onChange={(e) =>
+                setSettings({ ...settings, paystackFeeFlat: Number(e.target.value) })
+              }
+              className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#3A1626] mb-1">
+              Flat waived below (₦)
+            </label>
+            <input
+              type="number"
+              min={0}
+              value={settings.paystackFeeFlatWaivedBelow ?? 2500}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  paystackFeeFlatWaivedBelow: Number(e.target.value),
+                })
+              }
+              className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#3A1626] mb-1">
+              Fee cap (₦)
+            </label>
+            <input
+              type="number"
+              min={0}
+              value={settings.paystackFeeCap ?? 2000}
+              onChange={(e) =>
+                setSettings({ ...settings, paystackFeeCap: Number(e.target.value) })
+              }
+              className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#3A1626] mb-1">
+              Low-stock threshold
+            </label>
+            <input
+              type="number"
+              min={0}
+              value={settings.lowStockThreshold ?? 3}
+              onChange={(e) =>
+                setSettings({ ...settings, lowStockThreshold: Number(e.target.value) })
+              }
+              className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm"
+            />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-medium text-[#3A1626] mb-1">
+              Google Analytics 4 ID (optional, loads only after consent)
+            </label>
+            <input
+              type="text"
+              value={settings.gaMeasurementId ?? ''}
+              onChange={(e) =>
+                setSettings({ ...settings, gaMeasurementId: e.target.value })
+              }
+              placeholder="G-XXXXXXXXXX"
+              className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#3A1626] mb-1">
+              Meta Pixel ID (optional, loads only after consent)
+            </label>
+            <input
+              type="text"
+              value={settings.metaPixelId ?? ''}
+              onChange={(e) =>
+                setSettings({ ...settings, metaPixelId: e.target.value })
+              }
+              placeholder="123456789012345"
+              className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm"
+            />
+          </div>
         </div>
       </div>
 
