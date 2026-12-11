@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch, isValidNigerianPhone } from '../data/store';
@@ -261,6 +261,32 @@ export const RegisterView: React.FC<AuthPageProps> = ({ onNavigate }) => {
           )}
         </div>
 
+        <p className="text-xs text-[#7C5666] leading-relaxed">
+          By continuing you agree to our{' '}
+          <a
+            href="#/terms"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate('#/terms');
+            }}
+            className="text-[#D13069] hover:text-[#9C1F4C] underline"
+          >
+            Terms
+          </a>{' '}
+          and{' '}
+          <a
+            href="#/privacy"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate('#/privacy');
+            }}
+            className="text-[#D13069] hover:text-[#9C1F4C] underline"
+          >
+            Privacy policy
+          </a>
+          .
+        </p>
+
         <button
           type="submit"
           disabled={submitting}
@@ -292,7 +318,12 @@ export const RegisterView: React.FC<AuthPageProps> = ({ onNavigate }) => {
 /* -------------------------------------------------------------------------- */
 
 export const LoginView: React.FC<AuthPageProps> = ({ onNavigate }) => {
-  const { loginAccount, returnToHash } = useAuth();
+  const {
+    loginAccount,
+    returnToHash,
+    sessionExpiredNotice,
+    clearSessionExpiredNotice,
+  } = useAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -304,6 +335,7 @@ export const LoginView: React.FC<AuthPageProps> = ({ onNavigate }) => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
+    clearSessionExpiredNotice?.();
 
     if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       setEmailError('Enter a valid email address');
@@ -335,6 +367,15 @@ export const LoginView: React.FC<AuthPageProps> = ({ onNavigate }) => {
   return (
     <AuthShell title="Log in" subtitle="Welcome back to Bamsthetics.ng.">
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+        {sessionExpiredNotice && !formError && (
+          <div
+            role="status"
+            className="flex items-start gap-2 p-3 rounded-lg bg-[#FCE7EE] border border-[#D13069]/30 text-sm text-[#9C1F4C] font-medium"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>Your session ended. Log in again.</span>
+          </div>
+        )}
         {formError && (
           <div
             role="alert"
@@ -656,6 +697,83 @@ export const ResetPasswordView: React.FC<
           </button>
         </form>
       )}
+    </AuthShell>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/* Confirm Email View                                                         */
+/* -------------------------------------------------------------------------- */
+
+export const ConfirmEmailView: React.FC<
+  AuthPageProps & { initialToken?: string }
+> = ({ initialToken, onNavigate }) => {
+  const token = initialToken ?? '';
+  const { refreshUser } = useAuth();
+  const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
+  const [message, setMessage] = useState('Confirming your email address…');
+
+  useEffect(() => {
+    if (!token) {
+      setStatus('error');
+      setMessage('Confirmation link is missing or incomplete.');
+      return;
+    }
+    let active = true;
+    void apiFetch<{ ok: boolean; message?: string }>('/auth/confirm-email', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    }).then((res) => {
+      if (!active) return;
+      if (res.ok) {
+        setStatus('success');
+        setMessage(res.data?.message || 'Email confirmed! You can continue shopping.');
+        void refreshUser();
+      } else {
+        setStatus('error');
+        setMessage(res.error || 'This confirmation link is invalid or has expired.');
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [token, refreshUser]);
+
+  return (
+    <AuthShell
+      title="Email confirmation"
+      subtitle="Verifying your Bamsthetics.ng account email."
+    >
+      <div className="space-y-4">
+        {status === 'loading' && (
+          <p className="text-sm text-[#7C5666]">{message}</p>
+        )}
+        {status === 'success' && (
+          <div className="flex items-start gap-2.5 p-4 rounded-xl bg-[#FCE7EE] border border-[#F5C3D3] text-sm text-[#3A1626]">
+            <CheckCircle2
+              className="w-5 h-5 text-[#D13069] shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
+            <p>{message}</p>
+          </div>
+        )}
+        {status === 'error' && (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 p-4 rounded-xl bg-[#FCE7EE] border border-[#9C1F4C]/30 text-sm text-[#9C1F4C] font-medium"
+          >
+            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+            <p>{message}</p>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => onNavigate('#/shop')}
+          className="w-full py-3 min-h-[44px] rounded-lg bg-[#D13069] hover:bg-[#9C1F4C] text-white font-medium text-sm cursor-pointer"
+        >
+          Continue to shop
+        </button>
+      </div>
     </AuthShell>
   );
 };
