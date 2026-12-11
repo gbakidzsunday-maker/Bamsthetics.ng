@@ -481,7 +481,11 @@ export const OrderDetailPage: React.FC<{
             {order.status === 'Delivered' && order.items[0] && (
               <button
                 type="button"
-                onClick={() => onNavigate(`#/product/${order.items[0].productId}`)}
+                onClick={() =>
+                  onNavigate(
+                    `#/product/${order.items[0].productId}?order=${encodeURIComponent(order.orderNumber)}`
+                  )
+                }
                 className="mt-2 inline-block text-xs font-medium text-[#D13069] hover:underline cursor-pointer"
               >
                 Leave a review for your order →

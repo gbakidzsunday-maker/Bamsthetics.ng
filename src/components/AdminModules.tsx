@@ -337,9 +337,10 @@ export const AdminOverviewModule: React.FC<{
 export const AdminProductsModule: React.FC<{
   categories: Category[];
   onCatalogChanged: () => Promise<void>;
+  onCategoriesChanged?: () => Promise<void>;
   showToast: (msg: string) => void;
   askConfirm: (state: ConfirmState) => void;
-}> = ({ categories, onCatalogChanged, showToast, askConfirm }) => {
+}> = ({ categories, onCatalogChanged, onCategoriesChanged, showToast, askConfirm }) => {
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -355,6 +356,9 @@ export const AdminProductsModule: React.FC<{
   const [modalOpen, setModalOpen] = useState(false);
   const [name, setName] = useState('');
   const [selectedCats, setSelectedCats] = useState<string[]>(['bags-totes']);
+  const [showQuickCatForm, setShowQuickCatForm] = useState(false);
+  const [quickCatName, setQuickCatName] = useState('');
+  const [quickCatCreating, setQuickCatCreating] = useState(false);
   const [priceNaira, setPriceNaira] = useState('12000');
   const [shortNote, setShortNote] = useState('');
   const [description, setDescription] = useState('');
@@ -367,6 +371,22 @@ export const AdminProductsModule: React.FC<{
   const [variantRows, setVariantRows] = useState<Array<{ label: string; stock: number }>>([
     { label: 'Blush Pink', stock: 10 },
   ]);
+  // Multi-group option combinations (Section 10.3)
+  const [useMultiOptions, setUseMultiOptions] = useState(false);
+  const [optionGroups, setOptionGroups] = useState<Array<{ name: string; valuesText: string }>>([
+    { name: 'Colour', valuesText: 'Blush, Berry' },
+    { name: 'Size', valuesText: 'Mini, Regular' },
+  ]);
+  const [optionVariants, setOptionVariants] = useState<
+    Array<{
+      id: string;
+      options: Record<string, string>;
+      priceNaira?: string;
+      stock: number;
+      image?: string;
+    }>
+  >([]);
+  const [soldOutFlag, setSoldOutFlag] = useState(false);
   const [featured, setFeatured] = useState(false);
   const [visible, setVisible] = useState(true);
   const [formError, setFormError] = useState('');
@@ -385,10 +405,82 @@ export const AdminProductsModule: React.FC<{
     void loadProducts();
   }, [loadProducts]);
 
+  const regenerateCombinations = (
+    groupsInput: Array<{ name: string; valuesText: string }>
+  ) => {
+    const cleanGroups = groupsInput
+      .map((g) => ({
+        name: g.name.trim(),
+        values: g.valuesText
+          .split(',')
+          .map((v) => v.trim())
+          .filter(Boolean),
+      }))
+      .filter((g) => g.name && g.values.length > 0);
+
+    if (cleanGroups.length === 0) {
+      setOptionVariants([]);
+      return;
+    }
+
+    const combos: Array<Record<string, string>> = [{}];
+    for (const grp of cleanGroups) {
+      const next: Array<Record<string, string>> = [];
+      for (const existing of combos) {
+        for (const val of grp.values) {
+          next.push({ ...existing, [grp.name]: val });
+        }
+      }
+      combos.splice(0, combos.length, ...next);
+    }
+
+    setOptionVariants((prev) =>
+      combos.map((optMap, idx) => {
+        const keySig = JSON.stringify(optMap);
+        const matched = prev.find((p) => JSON.stringify(p.options) === keySig);
+        return (
+          matched || {
+            id: `var-${idx + 1}-${Date.now().toString(36)}`,
+            options: optMap,
+            priceNaira: '',
+            stock: 8,
+            image: '',
+          }
+        );
+      })
+    );
+  };
+
+  const handleQuickCreateCategory = async () => {
+    const trimmed = quickCatName.trim();
+    if (!trimmed || quickCatCreating) return;
+    setQuickCatCreating(true);
+    const res = await apiFetch<{ category: Category }>('/admin/categories', {
+      method: 'POST',
+      body: JSON.stringify({ name: trimmed, visible: true }),
+    });
+    setQuickCatCreating(false);
+    if (!res.ok || !res.data?.category) {
+      setFormError(res.error ?? 'Could not create category.');
+      return;
+    }
+    const createdSlug = res.data.category.slug;
+    setSelectedCats((prev) =>
+      prev.includes(createdSlug) ? prev : [...prev, createdSlug]
+    );
+    setQuickCatName('');
+    setShowQuickCatForm(false);
+    if (onCategoriesChanged) await onCategoriesChanged();
+    await onCatalogChanged();
+    showToast(`Created category "${res.data.category.name}"`);
+  };
+
   const openNewModal = () => {
     setEditingProduct(null);
     setName('');
     setSelectedCats([categories[0]?.slug || 'bags-totes']);
+    setShowQuickCatForm(false);
+    setQuickCatName('');
     setPriceNaira('12000');
     setShortNote('');
     setDescription('');
@@ -397,6 +489,13 @@ export const AdminProductsModule: React.FC<{
     setStatusNote('New Arrival');
     setVariantLabel('Option');
     setVariantRows([{ label: 'Blush Pink', stock: 12 }]);
+    setUseMultiOptions(false);
+    setOptionGroups([
+      { name: 'Colour', valuesText: 'Blush, Berry' },
+      { name: 'Size', valuesText: 'Mini, Regular' },
+    ]);
+    setOptionVariants([]);
+    setSoldOutFlag(false);
     setFeatured(false);
     setVisible(true);
     setFormError('');
@@ -409,6 +508,8 @@ export const AdminProductsModule: React.FC<{
     setSelectedCats(
       p.categories && p.categories.length > 0 ? p.categories : [p.categorySlug]
     );
+    setShowQuickCatForm(false);
+    setQuickCatName('');
     setPriceNaira(String(p.priceNaira));
     setShortNote(p.shortNote);
     setDescription(p.description);
@@ -427,6 +528,29 @@ export const AdminProductsModule: React.FC<{
         stock: p.variantStock?.[v] ?? (p.inStock === false ? 0 : 10),
       }))
     );
+    const hasStructured = Boolean(p.options && p.options.length > 0 && p.optionVariants && p.optionVariants.length > 0);
+    setUseMultiOptions(hasStructured);
+    if (hasStructured && p.options && p.optionVariants) {
+      setOptionGroups(
+        p.options.map((g) => ({ name: g.name, valuesText: g.values.join(', ') }))
+      );
+      setOptionVariants(
+        p.optionVariants.map((ov) => ({
+          id: ov.id,
+          options: ov.options,
+          priceNaira: ov.priceNaira ? String(ov.priceNaira) : '',
+          stock: ov.stock,
+          image: ov.image || '',
+        }))
+      );
+    } else {
+      setOptionGroups([
+        { name: 'Colour', valuesText: 'Blush, Berry' },
+        { name: 'Size', valuesText: 'Mini, Regular' },
+      ]);
+      setOptionVariants([]);
+    }
+    setSoldOutFlag(Boolean(p.soldOut || p.inStock === false));
     setFeatured(Boolean(p.featured));
     setVisible(p.visible !== false);
     setFormError('');
@@ -453,18 +577,56 @@ export const AdminProductsModule: React.FC<{
       setFormError('Enter a product name and a price in Naira.');
       return;
     }
-    const cleanVariants = variantRows
-      .map((r) => ({ label: r.label.trim(), stock: Math.max(0, Number(r.stock || 0)) }))
-      .filter((r) => r.label.length > 0);
-    if (cleanVariants.length === 0) {
-      setFormError('Add at least one option (e.g. Blush Pink or Standard).');
-      return;
-    }
+
+    let payloadOptions: Product['options'];
+    let payloadOptionVariants: Product['optionVariants'];
+    let variantsList: string[] = [];
     const variantStock: Record<string, number> = {};
-    cleanVariants.forEach((v) => {
-      variantStock[v.label] = v.stock;
-    });
-    const anyStock = cleanVariants.some((v) => v.stock > 0);
+    let anyStock = false;
+
+    if (useMultiOptions) {
+      const cleanGroups = optionGroups
+        .map((g) => ({
+          name: g.name.trim(),
+          values: g.valuesText
+            .split(',')
+            .map((v) => v.trim())
+            .filter(Boolean),
+        }))
+        .filter((g) => g.name && g.values.length > 0);
+      if (cleanGroups.length === 0 || optionVariants.length === 0) {
+        setFormError('Generate at least one option combination before saving.');
+        return;
+      }
+      payloadOptions = cleanGroups;
+      payloadOptionVariants = optionVariants.map((ov) => ({
+        id: ov.id,
+        options: ov.options,
+        priceNaira: ov.priceNaira && Number(ov.priceNaira) > 0 ? Math.round(Number(ov.priceNaira)) : undefined,
+        stock: Math.max(0, Number(ov.stock || 0)),
+        image: ov.image?.trim() || undefined,
+      }));
+      variantsList = payloadOptionVariants.map((ov) => Object.values(ov.options).join(' · '));
+      payloadOptionVariants.forEach((ov) => {
+        variantStock[Object.values(ov.options).join(' · ')] = ov.stock;
+      });
+      anyStock = !soldOutFlag && payloadOptionVariants.some((ov) => ov.stock > 0);
+    } else {
+      const cleanVariants = variantRows
+        .map((r) => ({ label: r.label.trim(), stock: Math.max(0, Number(r.stock || 0)) }))
+        .filter((r) => r.label.length > 0);
+      if (cleanVariants.length === 0) {
+        setFormError('Add at least one option (e.g. Blush Pink or Standard).');
+        return;
+      }
+      cleanVariants.forEach((v) => {
+        variantStock[v.label] = v.stock;
+      });
+      variantsList = cleanVariants.map((v) => v.label);
+      anyStock = !soldOutFlag && cleanVariants.some((v) => v.stock > 0);
+      payloadOptions = [];
+      payloadOptionVariants = [];
+    }
 
     setSaving(true);
     const payload = {
@@ -478,8 +640,11 @@ export const AdminProductsModule: React.FC<{
       image: images[0],
       statusNote: anyStock ? statusNote.trim() || 'In Stock' : 'Sold Out',
       variantLabel: variantLabel.trim() || 'Option',
-      variants: cleanVariants.map((v) => v.label),
+      variants: variantsList,
       variantStock,
+      options: payloadOptions,
+      optionVariants: payloadOptionVariants,
+      soldOut: soldOutFlag || !anyStock,
       featured,
       visible,
       inStock: anyStock,
@@ -507,7 +672,7 @@ export const AdminProductsModule: React.FC<{
   };
 
   const handleBulkAction = async (
-    action: 'hide' | 'show' | 'sold_out' | 'change_category'
+    action: 'hide' | 'show' | 'sold_out' | 'change_category' | 'add_to_category'
   ) => {
     if (selectedIds.length === 0) return;
     const res = await apiFetch<{ updatedCount: number }>('/admin/products/bulk', {
@@ -515,13 +680,17 @@ export const AdminProductsModule: React.FC<{
       body: JSON.stringify({
         productIds: selectedIds,
         action,
-        categorySlug: action === 'change_category' ? bulkCategorySlug : undefined,
+        categorySlug:
+          action === 'change_category' || action === 'add_to_category'
+            ? bulkCategorySlug
+            : undefined,
       }),
     });
     if (res.ok) {
       setSelectedIds([]);
       await loadProducts();
       await onCatalogChanged();
+      if (onCategoriesChanged) await onCategoriesChanged();
       showToast(`Updated ${res.data?.updatedCount ?? 0} item(s)`);
     }
   };
@@ -635,6 +804,13 @@ export const AdminProductsModule: React.FC<{
                 className="px-3 py-1.5 rounded-lg bg-[#D13069] text-white text-xs font-medium cursor-pointer"
               >
                 Move category
+              </button>
+              <button
+                type="button"
+                onClick={() => handleBulkAction('add_to_category')}
+                className="px-3 py-1.5 rounded-lg border border-[#D13069] bg-[#FFF6F9] text-[#D13069] text-xs font-medium cursor-pointer"
+              >
+                Add to category
               </button>
             </div>
           )}
@@ -921,9 +1097,37 @@ export const AdminProductsModule: React.FC<{
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#3A1626] mb-1.5">
-                Categories (first checked is main category)
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label className="block text-xs font-medium text-[#3A1626]">
+                  Categories (first checked is main category)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowQuickCatForm((v) => !v)}
+                  className="text-xs font-medium text-[#D13069] hover:underline cursor-pointer"
+                >
+                  + New category
+                </button>
+              </div>
+              {showQuickCatForm && (
+                <div className="mb-2.5 flex items-center gap-2 p-2.5 rounded-lg bg-[#FCE7EE] border border-[#F5C3D3]">
+                  <input
+                    type="text"
+                    value={quickCatName}
+                    onChange={(e) => setQuickCatName(e.target.value)}
+                    placeholder="New category name (e.g. Gift Sets)"
+                    className="flex-1 px-2.5 py-1.5 rounded bg-[#FFF6F9] border border-[#F5C3D3] text-xs text-[#3A1626]"
+                  />
+                  <button
+                    type="button"
+                    disabled={quickCatCreating || !quickCatName.trim()}
+                    onClick={handleQuickCreateCategory}
+                    className="px-3 py-1.5 rounded bg-[#D13069] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+                  >
+                    {quickCatCreating ? 'Saving…' : 'Create & tick'}
+                  </button>
+                </div>
+              )}
               <div className="flex flex-wrap gap-2">
                 {categories.map((cat) => {
                   const checked = selectedCats.includes(cat.slug);
@@ -1074,73 +1278,223 @@ export const AdminProductsModule: React.FC<{
               </div>
             </div>
 
-            {/* Variants + Per-option Stock */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
+            {/* Variants + Per-option Stock or Multi-group Matrix */}
+            <div className="space-y-3 border border-[#F5C3D3] rounded-xl p-3.5 bg-[#FCE7EE]/30">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-medium text-[#3A1626]">
-                  Options & stock per option
+                  Product options & stock
                 </label>
-                <input
-                  type="text"
-                  value={variantLabel}
-                  onChange={(e) => setVariantLabel(e.target.value)}
-                  placeholder="Option label (e.g. Colour)"
-                  className="px-2.5 py-1 rounded bg-[#FCE7EE]/45 border border-[#F5C3D3] text-xs text-[#3A1626]"
-                />
+                <label className="inline-flex items-center gap-1.5 text-xs text-[#3A1626] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={useMultiOptions}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setUseMultiOptions(next);
+                      if (next && optionVariants.length === 0) {
+                        regenerateCombinations(optionGroups);
+                      }
+                    }}
+                    className="accent-[#D13069]"
+                  />
+                  <span>Use multiple option groups (e.g. Colour + Size)</span>
+                </label>
               </div>
-              <div className="space-y-2">
-                {variantRows.map((row, idx) => (
-                  <div key={idx} className="flex items-center gap-2">
+
+              {!useMultiOptions ? (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-[#7C5666]">
+                      Option group label:
+                    </span>
                     <input
                       type="text"
-                      value={row.label}
-                      onChange={(e) =>
-                        setVariantRows((prev) =>
-                          prev.map((r, i) =>
-                            i === idx ? { ...r, label: e.target.value } : r
-                          )
-                        )
-                      }
-                      placeholder="Option name (e.g. Blush Pink)"
-                      className="flex-1 px-3 py-1.5 rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-xs text-[#3A1626]"
+                      value={variantLabel}
+                      onChange={(e) => setVariantLabel(e.target.value)}
+                      placeholder="Option label (e.g. Colour)"
+                      className="px-2.5 py-1 rounded bg-[#FFF6F9] border border-[#F5C3D3] text-xs text-[#3A1626]"
                     />
-                    <input
-                      type="number"
-                      min={0}
-                      value={row.stock}
-                      onChange={(e) =>
-                        setVariantRows((prev) =>
-                          prev.map((r, i) =>
-                            i === idx ? { ...r, stock: Number(e.target.value) } : r
-                          )
-                        )
-                      }
-                      aria-label="Option stock quantity"
-                      className="w-24 px-2.5 py-1.5 rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-xs text-[#3A1626]"
-                    />
-                    {variantRows.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setVariantRows((prev) => prev.filter((_, i) => i !== idx))
-                        }
-                        className="p-1.5 rounded border border-[#F5C3D3] text-[#9C1F4C] cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
                   </div>
-                ))}
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  setVariantRows((prev) => [...prev, { label: '', stock: 10 }])
-                }
-                className="text-xs font-medium text-[#D13069] hover:underline cursor-pointer"
-              >
-                + Add option
-              </button>
+                  <div className="space-y-2">
+                    {variantRows.map((row, idx) => (
+                      <div key={idx} className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={row.label}
+                          onChange={(e) =>
+                            setVariantRows((prev) =>
+                              prev.map((r, i) =>
+                                i === idx ? { ...r, label: e.target.value } : r
+                              )
+                            )
+                          }
+                          placeholder="Option name (e.g. Blush Pink)"
+                          className="flex-1 px-3 py-1.5 rounded-lg bg-[#FFF6F9] border border-[#F5C3D3] text-xs text-[#3A1626]"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          value={row.stock}
+                          onChange={(e) =>
+                            setVariantRows((prev) =>
+                              prev.map((r, i) =>
+                                i === idx ? { ...r, stock: Number(e.target.value) } : r
+                              )
+                            )
+                          }
+                          aria-label="Option stock quantity"
+                          className="w-24 px-2.5 py-1.5 rounded-lg bg-[#FFF6F9] border border-[#F5C3D3] text-xs text-[#3A1626]"
+                        />
+                        {variantRows.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setVariantRows((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="p-1.5 rounded border border-[#F5C3D3] text-[#9C1F4C] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVariantRows((prev) => [...prev, { label: '', stock: 10 }])
+                    }
+                    className="text-xs font-medium text-[#D13069] hover:underline cursor-pointer"
+                  >
+                    + Add option
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="space-y-2">
+                    {optionGroups.map((grp, idx) => (
+                      <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                        <input
+                          type="text"
+                          value={grp.name}
+                          onChange={(e) =>
+                            setOptionGroups((prev) =>
+                              prev.map((g, i) =>
+                                i === idx ? { ...g, name: e.target.value } : g
+                              )
+                            )
+                          }
+                          placeholder="Group (e.g. Colour)"
+                          className="col-span-4 px-2.5 py-1.5 rounded-lg bg-[#FFF6F9] border border-[#F5C3D3] text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={grp.valuesText}
+                          onChange={(e) =>
+                            setOptionGroups((prev) =>
+                              prev.map((g, i) =>
+                                i === idx ? { ...g, valuesText: e.target.value } : g
+                              )
+                            )
+                          }
+                          placeholder="Comma-separated values (e.g. Blush, Berry)"
+                          className="col-span-7 px-2.5 py-1.5 rounded-lg bg-[#FFF6F9] border border-[#F5C3D3] text-xs"
+                        />
+                        {optionGroups.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOptionGroups((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="col-span-1 p-1.5 rounded border border-[#F5C3D3] text-[#9C1F4C] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOptionGroups((prev) => [
+                          ...prev,
+                          { name: 'Size', valuesText: 'Mini, Regular' },
+                        ])
+                      }
+                      className="text-xs font-medium text-[#D13069] hover:underline cursor-pointer"
+                    >
+                      + Add option group
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => regenerateCombinations(optionGroups)}
+                      className="px-3 py-1 rounded-lg bg-[#D13069] text-white text-xs font-medium cursor-pointer"
+                    >
+                      Generate combinations
+                    </button>
+                  </div>
+
+                  {optionVariants.length > 0 && (
+                    <div className="space-y-1.5 pt-1 max-h-56 overflow-y-auto">
+                      {optionVariants.map((ov, idx) => (
+                        <div
+                          key={ov.id}
+                          className="grid grid-cols-12 gap-2 items-center p-2 rounded-lg bg-[#FFF6F9] border border-[#F5C3D3] text-xs"
+                        >
+                          <span className="col-span-4 font-medium text-[#3A1626] truncate">
+                            {Object.values(ov.options).join(' · ')}
+                          </span>
+                          <input
+                            type="number"
+                            min={0}
+                            value={ov.stock}
+                            onChange={(e) =>
+                              setOptionVariants((prev) =>
+                                prev.map((row, i) =>
+                                  i === idx ? { ...row, stock: Number(e.target.value) } : row
+                                )
+                              )
+                            }
+                            placeholder="Stock"
+                            title="Stock quantity"
+                            className="col-span-2 px-2 py-1 rounded bg-[#FCE7EE]/45 border border-[#F5C3D3]"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            value={ov.priceNaira || ''}
+                            onChange={(e) =>
+                              setOptionVariants((prev) =>
+                                prev.map((row, i) =>
+                                  i === idx ? { ...row, priceNaira: e.target.value } : row
+                                )
+                              )
+                            }
+                            placeholder="Price ₦ (opt)"
+                            title="Optional variant price"
+                            className="col-span-3 px-2 py-1 rounded bg-[#FCE7EE]/45 border border-[#F5C3D3]"
+                          />
+                          <input
+                            type="text"
+                            value={ov.image || ''}
+                            onChange={(e) =>
+                              setOptionVariants((prev) =>
+                                prev.map((row, i) =>
+                                  i === idx ? { ...row, image: e.target.value } : row
+                                )
+                              )
+                            }
+                            placeholder="Photo URL (opt)"
+                            className="col-span-3 px-2 py-1 rounded bg-[#FCE7EE]/45 border border-[#F5C3D3]"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="flex flex-wrap gap-6 pt-1">
@@ -1161,6 +1515,15 @@ export const AdminProductsModule: React.FC<{
                   className="accent-[#D13069]"
                 />
                 <span>Visible on storefront</span>
+              </label>
+              <label className="inline-flex items-center gap-2 text-sm text-[#9C1F4C] font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={soldOutFlag}
+                  onChange={(e) => setSoldOutFlag(e.target.checked)}
+                  className="accent-[#9C1F4C]"
+                />
+                <span>Mark as sold out</span>
               </label>
             </div>
 
@@ -2726,9 +3089,14 @@ export const AdminDiscountsModule: React.FC<{
 }> = ({ showToast }) => {
   const [codes, setCodes] = useState<DiscountCodeRecord[]>([]);
   const [code, setCode] = useState('');
-  const [type, setType] = useState<'percent' | 'fixed'>('percent');
+  const [type, setType] = useState<'percent' | 'fixed' | 'free_delivery'>('percent');
   const [value, setValue] = useState('10');
+  const [freeDelivery, setFreeDelivery] = useState(false);
   const [minSubtotalNaira, setMinSubtotalNaira] = useState('10000');
+  const [startsAt, setStartsAt] = useState('');
+  const [endsAt, setEndsAt] = useState('');
+  const [maxUses, setMaxUses] = useState('');
+  const [oneUsePerCustomer, setOneUsePerCustomer] = useState(false);
   const [label, setLabel] = useState('');
   const [error, setError] = useState('');
 
@@ -2751,8 +3119,13 @@ export const AdminDiscountsModule: React.FC<{
       body: JSON.stringify({
         code,
         type,
-        value: Number(value),
-        minSubtotalNaira: Number(minSubtotalNaira),
+        value: type === 'free_delivery' ? 0 : Number(value),
+        freeDelivery: type === 'free_delivery' || freeDelivery,
+        minSubtotalNaira: Number(minSubtotalNaira || 0),
+        startsAt: startsAt || undefined,
+        endsAt: endsAt || undefined,
+        maxUses: maxUses ? Number(maxUses) : undefined,
+        oneUsePerCustomer,
         label,
       }),
     });
@@ -2762,6 +3135,11 @@ export const AdminDiscountsModule: React.FC<{
     }
     setCode('');
     setLabel('');
+    setFreeDelivery(false);
+    setStartsAt('');
+    setEndsAt('');
+    setMaxUses('');
+    setOneUsePerCustomer(false);
     showToast('Discount code created');
     await load();
   };
@@ -2784,7 +3162,7 @@ export const AdminDiscountsModule: React.FC<{
           Discount codes
         </h2>
         <p className="text-sm text-[#7C5666]">
-          Create promo codes for Paystack checkout and pause or resume them anytime.
+          Create percentage, fixed Naira, or free-delivery promo codes with optional dates and usage limits.
         </p>
       </div>
 
@@ -2806,26 +3184,30 @@ export const AdminDiscountsModule: React.FC<{
           />
           <select
             value={type}
-            onChange={(e) => setType(e.target.value as 'percent' | 'fixed')}
+            onChange={(e) =>
+              setType(e.target.value as 'percent' | 'fixed' | 'free_delivery')
+            }
             className="px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm"
           >
             <option value="percent">% Percentage</option>
             <option value="fixed">₦ Fixed amount</option>
+            <option value="free_delivery">Free delivery</option>
           </select>
           <input
             type="number"
-            min={1}
-            value={value}
+            min={0}
+            disabled={type === 'free_delivery'}
+            value={type === 'free_delivery' ? '0' : value}
             onChange={(e) => setValue(e.target.value)}
             placeholder="Value"
-            className="px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm"
+            className="px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm disabled:opacity-50"
           />
           <input
             type="number"
             min={0}
             value={minSubtotalNaira}
             onChange={(e) => setMinSubtotalNaira(e.target.value)}
-            placeholder="Min subtotal ₦"
+            placeholder="Min spend ₦"
             className="px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm"
           />
           <button
@@ -2835,6 +3217,67 @@ export const AdminDiscountsModule: React.FC<{
             Create code
           </button>
         </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div>
+            <label className="block text-[11px] text-[#7C5666] mb-1">
+              Starts date (optional)
+            </label>
+            <input
+              type="date"
+              value={startsAt}
+              onChange={(e) => setStartsAt(e.target.value)}
+              className="w-full px-3 py-2 min-h-[38px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-xs"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-[#7C5666] mb-1">
+              Expiry date (optional)
+            </label>
+            <input
+              type="date"
+              value={endsAt}
+              onChange={(e) => setEndsAt(e.target.value)}
+              className="w-full px-3 py-2 min-h-[38px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-xs"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-[#7C5666] mb-1">
+              Max total uses (optional)
+            </label>
+            <input
+              type="number"
+              min={1}
+              value={maxUses}
+              onChange={(e) => setMaxUses(e.target.value)}
+              placeholder="Unlimited"
+              className="w-full px-3 py-2 min-h-[38px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-xs"
+            />
+          </div>
+          <div className="flex flex-col justify-end gap-1.5">
+            {type !== 'free_delivery' && (
+              <label className="inline-flex items-center gap-2 text-xs text-[#3A1626] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={freeDelivery}
+                  onChange={(e) => setFreeDelivery(e.target.checked)}
+                  className="accent-[#D13069]"
+                />
+                <span>Also include free delivery</span>
+              </label>
+            )}
+            <label className="inline-flex items-center gap-2 text-xs text-[#3A1626] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={oneUsePerCustomer}
+                onChange={(e) => setOneUsePerCustomer(e.target.checked)}
+                className="accent-[#D13069]"
+              />
+              <span>One use per customer</span>
+            </label>
+          </div>
+        </div>
+
         <input
           type="text"
           value={label}
@@ -2858,7 +3301,11 @@ export const AdminDiscountsModule: React.FC<{
                 </span>
               </p>
               <p className="text-xs text-[#7C5666]">
-                Min subtotal: {formatNaira(d.minSubtotalNaira)} · Used {d.usesCount} time(s)
+                Min subtotal: {formatNaira(d.minSubtotalNaira)} · Used {d.usesCount}
+                {d.maxUses ? `/${d.maxUses}` : ''} time(s)
+                {d.freeDelivery ? ' · Free delivery' : ''}
+                {d.oneUsePerCustomer ? ' · 1/customer' : ''}
+                {d.endsAt ? ` · Ends ${d.endsAt.slice(0, 10)}` : ''}
               </p>
             </div>
             <button

@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
 import { Check, Heart } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { Product, formatNaira } from '../data/store';
+import {
+  Product,
+  formatNaira,
+  getProductAvailableStock,
+  isProductSoldOut,
+} from '../data/store';
 import { ProductImage } from './BrandMark';
 
 interface ProductCardProps {
@@ -18,9 +23,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   const { isInWishlist, toggleWishlist } = useAuth();
   const [justAdded, setJustAdded] = useState(false);
   const saved = isInWishlist(product.id);
+  const soldOut = isProductSoldOut(product);
+  const availableStock = getProductAvailableStock(product);
 
-  const badgeText =
-    product.statusNote === 'New Arrival'
+  const badgeText = soldOut
+    ? 'Sold out'
+    : product.statusNote === 'New Arrival'
       ? 'New'
       : product.statusNote === 'Best Seller' || product.featured
         ? 'Bestseller'
@@ -28,6 +36,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 
   const handleQuickAdd = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (soldOut) return;
     onQuickAdd(product);
     setJustAdded(true);
     window.setTimeout(() => setJustAdded(false), 1200);
@@ -49,12 +58,20 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               alt={product.name}
               titleFallback={product.name}
               loading="lazy"
-              className="transition-transform duration-300 group-hover:scale-[1.03]"
+              className={`transition-transform duration-300 group-hover:scale-[1.03] ${
+                soldOut ? 'opacity-60 grayscale-[20%]' : ''
+              }`}
             />
           </button>
 
           {badgeText && (
-            <span className="absolute top-3 left-3 px-2.5 py-0.5 rounded-full bg-[#D13069] text-white text-[11px] font-medium pointer-events-none">
+            <span
+              className={`absolute top-3 left-3 px-2.5 py-0.5 rounded-full text-[11px] font-medium pointer-events-none ${
+                soldOut
+                  ? 'bg-[#3A1626] text-[#FFF6F9]'
+                  : 'bg-[#D13069] text-white'
+              }`}
+            >
               {badgeText}
             </span>
           )}
@@ -99,21 +116,39 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             </a>
           </h3>
 
-          <p className="font-display text-base sm:text-lg font-bold text-[#D13069] tabular-nums">
-            {formatNaira(product.priceNaira)}
-          </p>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <p className="font-display text-base sm:text-lg font-bold text-[#D13069] tabular-nums">
+              {formatNaira(product.priceNaira)}
+            </p>
+            {(product.ratingCount ?? 0) > 0 && (
+              <span className="text-xs font-medium text-[#3A1626] tabular-nums">
+                ★ {Number(product.ratingAverage || 5).toFixed(1)} ({product.ratingCount})
+              </span>
+            )}
+          </div>
+
+          {!soldOut && availableStock > 0 && availableStock <= 3 && (
+            <p className="text-xs font-medium text-[#9C1F4C]">
+              Only {availableStock} left
+            </p>
+          )}
         </div>
 
         <button
           type="button"
           onClick={handleQuickAdd}
-          className={`w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-full text-sm font-medium whitespace-nowrap transition-colors duration-150 active:scale-[0.98] cursor-pointer ${
-            justAdded
-              ? 'bg-[#9C1F4C] text-white'
-              : 'bg-[#D13069] hover:bg-[#9C1F4C] text-white'
+          disabled={soldOut}
+          className={`w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-full text-sm font-medium whitespace-nowrap transition-colors duration-150 ${
+            soldOut
+              ? 'bg-[#F5C3D3] text-[#7C5666] cursor-not-allowed'
+              : justAdded
+                ? 'bg-[#9C1F4C] text-white active:scale-[0.98] cursor-pointer'
+                : 'bg-[#D13069] hover:bg-[#9C1F4C] text-white active:scale-[0.98] cursor-pointer'
           }`}
         >
-          {justAdded ? (
+          {soldOut ? (
+            <span>Sold out</span>
+          ) : justAdded ? (
             <>
               <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>Added</span>
@@ -126,3 +161,4 @@ export const ProductCard: React.FC<ProductCardProps> = ({
     </article>
   );
 };
+

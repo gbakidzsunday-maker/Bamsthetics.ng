@@ -2,8 +2,11 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertCircle,
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   CreditCard,
+  ExternalLink,
   Eye,
   EyeOff,
   FolderPlus,
@@ -132,11 +135,28 @@ export const AdminDashboard: React.FC<{
   // Categories module state
   const [adminCategories, setAdminCategories] = useState<Category[]>([]);
   const [newCatName, setNewCatName] = useState('');
+  const [newCatSlug, setNewCatSlug] = useState('');
+  const [slugTouched, setSlugTouched] = useState(false);
   const [newCatDesc, setNewCatDesc] = useState('');
+  const [newCatImage, setNewCatImage] = useState('');
+  const [newCatVisible, setNewCatVisible] = useState(true);
+  const [newCatShowWhenEmpty, setNewCatShowWhenEmpty] = useState(false);
   const [catEdits, setCatEdits] = useState<
-    Record<string, { name: string; description: string; sortOrder: number; visible: boolean }>
+    Record<
+      string,
+      {
+        name: string;
+        slug: string;
+        description: string;
+        image: string;
+        sortOrder: number;
+        visible: boolean;
+        showWhenEmpty: boolean;
+      }
+    >
   >({});
   const [assignCatId, setAssignCatId] = useState('');
+  const [assignMode, setAssignMode] = useState<'move' | 'add'>('move');
   const [assignProductIds, setAssignProductIds] = useState<string[]>([]);
   const [catError, setCatError] = useState('');
 
@@ -155,15 +175,26 @@ export const AdminDashboard: React.FC<{
       setAdminCategories(res.data.categories);
       const edits: Record<
         string,
-        { name: string; description: string; sortOrder: number; visible: boolean }
+        {
+          name: string;
+          slug: string;
+          description: string;
+          image: string;
+          sortOrder: number;
+          visible: boolean;
+          showWhenEmpty: boolean;
+        }
       > = {};
       for (const c of res.data.categories) {
         const key = c.id || c.slug;
         edits[key] = {
           name: c.name,
+          slug: c.slug,
           description: c.description,
+          image: c.image || '',
           sortOrder: c.sortOrder ?? 1,
           visible: c.visible !== false,
+          showWhenEmpty: Boolean(c.showWhenEmpty),
         };
       }
       setCatEdits(edits);
@@ -306,6 +337,13 @@ export const AdminDashboard: React.FC<{
 
   /* --------------------------- Category Handlers --------------------------- */
 
+  const slugifyText = (raw: string) =>
+    raw
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+
   const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     setCatError('');
@@ -317,7 +355,11 @@ export const AdminDashboard: React.FC<{
       method: 'POST',
       body: JSON.stringify({
         name: newCatName.trim(),
+        slug: slugifyText(newCatSlug || newCatName),
         description: newCatDesc.trim(),
+        image: newCatImage.trim() || undefined,
+        visible: newCatVisible,
+        showWhenEmpty: newCatShowWhenEmpty,
       }),
     });
     if (!res.ok) {
@@ -325,7 +367,12 @@ export const AdminDashboard: React.FC<{
       return;
     }
     setNewCatName('');
+    setNewCatSlug('');
+    setSlugTouched(false);
     setNewCatDesc('');
+    setNewCatImage('');
+    setNewCatVisible(true);
+    setNewCatShowWhenEmpty(false);
     await loadAdminCategories();
     await refreshCatalog();
     showToast('Category created');
@@ -349,11 +396,37 @@ export const AdminDashboard: React.FC<{
     showToast(`Saved ${draft.name}`);
   };
 
+  const handleReorderCategory = async (index: number, dir: -1 | 1) => {
+    const targetIdx = index + dir;
+    if (targetIdx < 0 || targetIdx >= adminCategories.length) return;
+    const nextOrder = [...adminCategories];
+    const tmp = nextOrder[index];
+    nextOrder[index] = nextOrder[targetIdx];
+    nextOrder[targetIdx] = tmp;
+    const orderedIds = nextOrder.map((c) => c.id || c.slug);
+    const res = await apiFetch('/admin/categories/reorder', {
+      method: 'PUT',
+      body: JSON.stringify({ orderedIds }),
+    });
+    if (res.ok) {
+      await loadAdminCategories();
+      await refreshCatalog();
+      showToast('Updated category order');
+    }
+  };
+
   const handleDeleteCategory = (cat: Category) => {
+    const count = cat.productCount ?? 0;
+    if (count > 0) {
+      setCatError(
+        `Cannot delete "${cat.name}" because it holds ${count} product(s). Move those products first or hide the category instead.`
+      );
+      return;
+    }
     const key = cat.id || cat.slug;
     setConfirmState({
       title: `Delete "${cat.name}"?`,
-      message: `Remove category "${cat.name}" from menus and the storefront? Empty categories only.`,
+      message: `Remove empty category "${cat.name}" from menus and the storefront?`,
       confirmLabel: 'Delete category',
       danger: true,
       onConfirm: async () => {
@@ -380,7 +453,7 @@ export const AdminDashboard: React.FC<{
       `/admin/categories/${encodeURIComponent(assignCatId)}/products`,
       {
         method: 'POST',
-        body: JSON.stringify({ productIds: assignProductIds }),
+        body: JSON.stringify({ productIds: assignProductIds, mode: assignMode }),
       }
     );
     if (!res.ok) {
@@ -390,7 +463,9 @@ export const AdminDashboard: React.FC<{
     setAssignProductIds([]);
     await loadAdminCategories();
     await refreshCatalog();
-    showToast(`Moved ${res.data?.moved ?? 0} product(s)`);
+    showToast(
+      `${assignMode === 'add' ? 'Added' : 'Moved'} ${res.data?.moved ?? 0} product(s)`
+    );
   };
 
   const actorRole: AdminRole = authStatus.actor?.role === 'staff' ? 'staff' : 'owner';
@@ -736,6 +811,7 @@ export const AdminDashboard: React.FC<{
             <AdminProductsModule
               categories={adminCategories}
               onCatalogChanged={refreshCatalog}
+              onCategoriesChanged={loadAdminCategories}
               showToast={showToast}
               askConfirm={setConfirmState}
             />
@@ -748,7 +824,7 @@ export const AdminDashboard: React.FC<{
                   Categories ({adminCategories.length})
                 </h2>
                 <p className="text-sm text-[#7C5666]">
-                  Create, reorder, hide, or assign products across categories.
+                  Create, reorder, edit page links, hide, or assign products across categories. Renaming a link redirects the old link automatically.
                 </p>
               </div>
 
@@ -767,31 +843,73 @@ export const AdminDashboard: React.FC<{
                 className="bg-[#FFF6F9] border border-[#F5C3D3] rounded-xl p-5 sm:p-6 space-y-4"
               >
                 <h3 className="font-display text-xl font-bold text-[#3A1626]">
-                  Add a new category
+                  Add category
                 </h3>
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
                   <div className="md:col-span-4">
                     <label
                       htmlFor="new-cat-name"
                       className="block text-xs font-medium text-[#3A1626] mb-1"
                     >
-                      Category name
+                      Name (required)
                     </label>
                     <input
                       id="new-cat-name"
                       type="text"
                       value={newCatName}
-                      onChange={(e) => setNewCatName(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setNewCatName(val);
+                        if (!slugTouched) setNewCatSlug(slugifyText(val));
+                      }}
                       placeholder="e.g. Gift Sets"
                       className="w-full px-3.5 py-2 min-h-[42px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm text-[#3A1626]"
                     />
                   </div>
+                  <div className="md:col-span-4">
+                    <label
+                      htmlFor="new-cat-slug"
+                      className="block text-xs font-medium text-[#3A1626] mb-1"
+                    >
+                      Page link (/category/{newCatSlug || 'slug'})
+                    </label>
+                    <input
+                      id="new-cat-slug"
+                      type="text"
+                      value={newCatSlug}
+                      onChange={(e) => {
+                        setSlugTouched(true);
+                        setNewCatSlug(slugifyText(e.target.value));
+                      }}
+                      placeholder="gift-sets"
+                      className="w-full px-3.5 py-2 min-h-[42px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm text-[#3A1626]"
+                    />
+                  </div>
+                  <div className="md:col-span-4">
+                    <label
+                      htmlFor="new-cat-image"
+                      className="block text-xs font-medium text-[#3A1626] mb-1"
+                    >
+                      Photo URL (optional)
+                    </label>
+                    <input
+                      id="new-cat-image"
+                      type="text"
+                      value={newCatImage}
+                      onChange={(e) => setNewCatImage(e.target.value)}
+                      placeholder="/src/assets/images/..."
+                      className="w-full px-3.5 py-2 min-h-[42px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm text-[#3A1626]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
                   <div className="md:col-span-6">
                     <label
                       htmlFor="new-cat-desc"
                       className="block text-xs font-medium text-[#3A1626] mb-1"
                     >
-                      Short description
+                      Description (optional)
                     </label>
                     <input
                       id="new-cat-desc"
@@ -802,26 +920,50 @@ export const AdminDashboard: React.FC<{
                       className="w-full px-3.5 py-2 min-h-[42px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm text-[#3A1626]"
                     />
                   </div>
+                  <div className="md:col-span-4 flex flex-wrap items-center gap-4 pb-2">
+                    <label className="inline-flex items-center gap-1.5 text-xs text-[#3A1626] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newCatVisible}
+                        onChange={(e) => setNewCatVisible(e.target.checked)}
+                        className="accent-[#D13069]"
+                      />
+                      <span>Visible</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 text-xs text-[#3A1626] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newCatShowWhenEmpty}
+                        onChange={(e) => setNewCatShowWhenEmpty(e.target.checked)}
+                        className="accent-[#D13069]"
+                      />
+                      <span>Keep visible when empty</span>
+                    </label>
+                  </div>
                   <div className="md:col-span-2">
                     <button
                       type="submit"
                       className="w-full py-2.5 min-h-[42px] rounded-lg bg-[#D13069] hover:bg-[#9C1F4C] text-white text-sm font-medium cursor-pointer"
                     >
-                      Create
+                      Save category
                     </button>
                   </div>
                 </div>
               </form>
 
               <div className="space-y-4">
-                {adminCategories.map((cat) => {
+                {adminCategories.map((cat, idx) => {
                   const key = cat.id || cat.slug;
                   const draft = catEdits[key] || {
                     name: cat.name,
+                    slug: cat.slug,
                     description: cat.description,
+                    image: cat.image || '',
                     sortOrder: cat.sortOrder ?? 1,
                     visible: cat.visible !== false,
+                    showWhenEmpty: Boolean(cat.showWhenEmpty),
                   };
+                  const count = cat.productCount ?? 0;
                   return (
                     <div
                       key={key}
@@ -830,7 +972,7 @@ export const AdminDashboard: React.FC<{
                       <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
                         <div className="md:col-span-3">
                           <label className="block text-[11px] text-[#7C5666] mb-1">
-                            Name (/{cat.slug})
+                            Name
                           </label>
                           <input
                             type="text"
@@ -844,7 +986,23 @@ export const AdminDashboard: React.FC<{
                             className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm text-[#3A1626]"
                           />
                         </div>
-                        <div className="md:col-span-5">
+                        <div className="md:col-span-3">
+                          <label className="block text-[11px] text-[#7C5666] mb-1">
+                            Link (/category/{draft.slug})
+                          </label>
+                          <input
+                            type="text"
+                            value={draft.slug}
+                            onChange={(e) =>
+                              setCatEdits((prev) => ({
+                                ...prev,
+                                [key]: { ...draft, slug: slugifyText(e.target.value) },
+                              }))
+                            }
+                            className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm text-[#3A1626]"
+                          />
+                        </div>
+                        <div className="md:col-span-3">
                           <label className="block text-[11px] text-[#7C5666] mb-1">
                             Description
                           </label>
@@ -860,24 +1018,30 @@ export const AdminDashboard: React.FC<{
                             className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm text-[#3A1626]"
                           />
                         </div>
-                        <div className="md:col-span-1">
+                        <div className="md:col-span-3">
                           <label className="block text-[11px] text-[#7C5666] mb-1">
-                            Order
+                            Photo URL
                           </label>
                           <input
-                            type="number"
-                            value={draft.sortOrder}
+                            type="text"
+                            value={draft.image}
                             onChange={(e) =>
                               setCatEdits((prev) => ({
                                 ...prev,
-                                [key]: { ...draft, sortOrder: Number(e.target.value) },
+                                [key]: { ...draft, image: e.target.value },
                               }))
                             }
-                            className="w-full px-2.5 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm text-[#3A1626]"
+                            className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm text-[#3A1626]"
                           />
                         </div>
-                        <div className="md:col-span-3 flex flex-wrap items-center justify-end gap-2 pt-4 md:pt-0">
-                          <label className="inline-flex items-center gap-1.5 text-xs text-[#3A1626] cursor-pointer">
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                        <div className="flex flex-wrap items-center gap-4 text-xs text-[#7C5666]">
+                          <span className="font-medium text-[#3A1626]">
+                            {count} product(s)
+                          </span>
+                          <label className="inline-flex items-center gap-1.5 text-[#3A1626] cursor-pointer">
                             <input
                               type="checkbox"
                               checked={draft.visible}
@@ -891,10 +1055,56 @@ export const AdminDashboard: React.FC<{
                             />
                             <span>Visible</span>
                           </label>
+                          <label className="inline-flex items-center gap-1.5 text-[#3A1626] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={draft.showWhenEmpty}
+                              onChange={(e) =>
+                                setCatEdits((prev) => ({
+                                  ...prev,
+                                  [key]: { ...draft, showWhenEmpty: e.target.checked },
+                                }))
+                              }
+                              className="accent-[#D13069]"
+                            />
+                            <span>Show when empty</span>
+                          </label>
+                          <a
+                            href={`#/category/${cat.slug}`}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              onNavigate(`#/category/${cat.slug}`);
+                            }}
+                            className="inline-flex items-center gap-1 text-[#D13069] hover:underline"
+                          >
+                            <span>View page</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleReorderCategory(idx, -1)}
+                            aria-label={`Move ${cat.name} up`}
+                            className="p-2 min-h-[36px] rounded-lg border border-[#F5C3D3] text-[#3A1626] disabled:opacity-40 cursor-pointer"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === adminCategories.length - 1}
+                            onClick={() => handleReorderCategory(idx, 1)}
+                            aria-label={`Move ${cat.name} down`}
+                            className="p-2 min-h-[36px] rounded-lg border border-[#F5C3D3] text-[#3A1626] disabled:opacity-40 cursor-pointer"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleSaveCategory(cat)}
-                            className="px-3 py-2 min-h-[38px] rounded-lg bg-[#D13069] hover:bg-[#9C1F4C] text-white text-xs font-medium cursor-pointer"
+                            className="px-3.5 py-2 min-h-[36px] rounded-lg bg-[#D13069] hover:bg-[#9C1F4C] text-white text-xs font-medium cursor-pointer"
                           >
                             Save
                           </button>
@@ -902,15 +1112,21 @@ export const AdminDashboard: React.FC<{
                             type="button"
                             onClick={() => handleDeleteCategory(cat)}
                             aria-label={`Delete ${cat.name}`}
-                            className="p-2 min-h-[38px] rounded-lg border border-[#F5C3D3] text-[#9C1F4C] hover:border-[#9C1F4C] cursor-pointer"
+                            title={
+                              count > 0
+                                ? `Move or remove ${count} product(s) before deleting`
+                                : `Delete ${cat.name}`
+                            }
+                            className={`p-2 min-h-[36px] rounded-lg border cursor-pointer ${
+                              count > 0
+                                ? 'border-[#F5C3D3] text-[#7C5666] opacity-60'
+                                : 'border-[#F5C3D3] text-[#9C1F4C] hover:border-[#9C1F4C]'
+                            }`}
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
                       </div>
-                      <p className="text-xs text-[#7C5666]">
-                        {cat.productCount ?? 0} product(s) currently assigned
-                      </p>
                     </div>
                   );
                 })}
@@ -926,10 +1142,19 @@ export const AdminDashboard: React.FC<{
                       Assign products to a category
                     </h3>
                     <p className="text-xs text-[#7C5666]">
-                      Categories must have zero products before they can be deleted.
+                      Move products exclusively into a category, or add them to an additional category.
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={assignMode}
+                      onChange={(e) => setAssignMode(e.target.value as 'move' | 'add')}
+                      aria-label="Assignment mode"
+                      className="px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm text-[#3A1626]"
+                    >
+                      <option value="move">Move into category</option>
+                      <option value="add">Add to category</option>
+                    </select>
                     <select
                       value={assignCatId}
                       onChange={(e) => setAssignCatId(e.target.value)}
@@ -947,7 +1172,7 @@ export const AdminDashboard: React.FC<{
                       disabled={assignProductIds.length === 0}
                       className="px-4 py-2 min-h-[40px] rounded-lg bg-[#D13069] hover:bg-[#9C1F4C] disabled:opacity-50 text-white text-sm font-medium cursor-pointer"
                     >
-                      Move selected ({assignProductIds.length})
+                      {assignMode === 'add' ? 'Add' : 'Move'} selected ({assignProductIds.length})
                     </button>
                   </div>
                 </div>

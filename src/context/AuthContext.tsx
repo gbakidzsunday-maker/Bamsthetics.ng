@@ -89,17 +89,49 @@ interface AuthContextValue {
   isInWishlist: (productId: string) => boolean;
   validatePromoCode: (
     code: string,
-    subtotalNaira: number
+    subtotalNaira: number,
+    deliveryFeeNaira?: number,
+    email?: string
   ) => Promise<{
     ok: boolean;
     code?: string;
     discountNaira?: number;
+    freeDelivery?: boolean;
+    deliveryDiscountNaira?: number;
     label?: string;
+    error?: string;
+  }>;
+  validateCheckout: (payload: {
+    reference?: string;
+    items: Array<{ productId: string; variant: string; variantId?: string; quantity: number }>;
+    deliveryType: 'pickup' | 'delivery';
+    addressFields: {
+      street: string;
+      landmark: string;
+      city: string;
+      state: string;
+    };
+    discountCode?: string;
+    email?: string;
+  }) => Promise<{
+    ok: boolean;
+    status: number;
+    data?: {
+      valid: boolean;
+      reference: string;
+      subtotalNaira: number;
+      discountNaira: number;
+      freeDelivery: boolean;
+      deliveryDiscountNaira: number;
+      deliveryFeeNaira: number;
+      paystackFeeNaira: number;
+      totalNaira: number;
+    };
     error?: string;
   }>;
   verifyCheckoutOrder: (payload: {
     reference: string;
-    items: Array<{ productId: string; variant: string; quantity: number }>;
+    items: Array<{ productId: string; variant: string; variantId?: string; quantity: number }>;
     customerName: string;
     email: string;
     phone: string;
@@ -515,15 +547,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const validatePromoCode = useCallback(
-    async (code: string, subtotalNaira: number) => {
+    async (
+      code: string,
+      subtotalNaira: number,
+      deliveryFeeNaira = 0,
+      email = ''
+    ) => {
       const res = await apiFetch<{
         valid: boolean;
         code: string;
         discountNaira: number;
+        freeDelivery?: boolean;
+        deliveryDiscountNaira?: number;
         label: string;
       }>('/checkout/promo', {
         method: 'POST',
-        body: JSON.stringify({ code, subtotalNaira }),
+        body: JSON.stringify({ code, subtotalNaira, deliveryFeeNaira, email }),
       });
       if (!res.ok || !res.data?.valid) {
         return {
@@ -535,7 +574,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         ok: true,
         code: res.data.code,
         discountNaira: res.data.discountNaira,
+        freeDelivery: Boolean(res.data.freeDelivery),
+        deliveryDiscountNaira: Number(res.data.deliveryDiscountNaira || 0),
         label: res.data.label,
+      };
+    },
+    []
+  );
+
+  const validateCheckout = useCallback(
+    async (payload: {
+      reference?: string;
+      items: Array<{ productId: string; variant: string; variantId?: string; quantity: number }>;
+      deliveryType: 'pickup' | 'delivery';
+      addressFields: {
+        street: string;
+        landmark: string;
+        city: string;
+        state: string;
+      };
+      discountCode?: string;
+      email?: string;
+    }) => {
+      const res = await apiFetch<{
+        valid: boolean;
+        reference: string;
+        subtotalNaira: number;
+        discountNaira: number;
+        freeDelivery: boolean;
+        deliveryDiscountNaira: number;
+        deliveryFeeNaira: number;
+        paystackFeeNaira: number;
+        totalNaira: number;
+      }>('/checkout/validate', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok || !res.data?.valid) {
+        return {
+          ok: false,
+          status: res.status,
+          error: res.error ?? 'Some items in your cart are unavailable.',
+        };
+      }
+      return {
+        ok: true,
+        status: res.status,
+        data: res.data,
       };
     },
     []
@@ -544,7 +629,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const verifyCheckoutOrder = useCallback(
     async (payload: {
       reference: string;
-      items: Array<{ productId: string; variant: string; quantity: number }>;
+      items: Array<{ productId: string; variant: string; variantId?: string; quantity: number }>;
       customerName: string;
       email: string;
       phone: string;
@@ -579,9 +664,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         setOrders((prev) => [res.data!.order, ...prev]);
         setTransactions((prev) => [res.data!.transaction, ...prev]);
       }
+      void refreshCatalog();
       return { ok: true, order: res.data.order };
     },
-    [user, refreshAccountData]
+    [user, refreshAccountData, refreshCatalog]
   );
 
   const recordAbandonedTransaction = useCallback(
@@ -709,6 +795,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     toggleWishlist,
     isInWishlist,
     validatePromoCode,
+    validateCheckout,
     verifyCheckoutOrder,
     recordAbandonedTransaction,
     uploadComplaintPhoto,

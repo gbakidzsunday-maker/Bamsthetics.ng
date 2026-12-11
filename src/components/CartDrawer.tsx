@@ -23,9 +23,12 @@ import {
   OrderRecord,
   calculatePaystackFee,
   formatNaira,
+  getProductAvailableStock,
   getProductById,
+  isProductSoldOut,
   isValidNigerianPhone,
   resolveDeliveryZoneForAddress,
+  resolveProductUnitPrice,
 } from '../data/store';
 import { ProductImage } from './BrandMark';
 
@@ -56,7 +59,7 @@ interface PendingCheckoutDraft {
   totalNaira: number;
   payload: {
     reference: string;
-    items: Array<{ productId: string; variant: string; quantity: number }>;
+    items: Array<{ productId: string; variant: string; variantId?: string; quantity: number }>;
     customerName: string;
     email: string;
     phone: string;
@@ -79,8 +82,13 @@ interface CartDrawerProps {
   cart: CartItem[];
   currentHash: string;
   onClose: () => void;
-  onUpdateQty: (productId: string, variant: string, delta: number) => void;
-  onRemoveItem: (productId: string, variant: string) => void;
+  onUpdateQty: (
+    productId: string,
+    variant: string,
+    delta: number,
+    variantId?: string
+  ) => void;
+  onRemoveItem: (productId: string, variant: string, variantId?: string) => void;
   onClearCart: () => void;
   onNavigate: (hash: string) => void;
 }
@@ -98,8 +106,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const {
     user,
     products,
+    refreshCatalog,
     addOrUpdateAddress,
     validatePromoCode,
+    validateCheckout,
     verifyCheckoutOrder,
     recordAbandonedTransaction,
     setReturnToHash,
@@ -130,10 +140,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [saveNewAddress, setSaveNewAddress] = useState(true);
 
   const [note, setNote] = useState('');
+  const [showPromoBox, setShowPromoBox] = useState(false);
   const [promoInput, setPromoInput] = useState('');
   const [appliedPromo, setAppliedPromo] = useState<{
     code: string;
     discountNaira: number;
+    freeDelivery: boolean;
+    deliveryDiscountNaira: number;
     label: string;
   } | null>(null);
   const [promoError, setPromoError] = useState('');
@@ -213,15 +226,45 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     return cart
       .map((item) => {
         const product = getProductById(item.productId, products);
-        if (!product) return null;
+        if (!product) {
+          return {
+            ...item,
+            product: null as unknown as NonNullable<ReturnType<typeof getProductById>>,
+            unitPriceNaira: 0,
+            lineTotalNaira: 0,
+            availableStock: 0,
+            soldOut: true,
+            overStock: false,
+            missingProduct: true,
+          };
+        }
+        const unitPriceNaira = resolveProductUnitPrice(
+          product,
+          item.variantId || item.variant
+        );
+        const availableStock = getProductAvailableStock(
+          product,
+          item.variantId || item.variant
+        );
+        const soldOut = isProductSoldOut(product) || availableStock <= 0;
+        const overStock = !soldOut && item.quantity > availableStock;
         return {
           ...item,
           product,
-          lineTotalNaira: product.priceNaira * item.quantity,
+          unitPriceNaira,
+          lineTotalNaira: unitPriceNaira * item.quantity,
+          availableStock,
+          soldOut,
+          overStock,
+          missingProduct: false,
         };
-      })
-      .filter((x): x is NonNullable<typeof x> => x !== null);
+      });
   }, [cart, products]);
+
+  const hasUnavailableItems = useMemo(
+    () => detailedItems.some((d) => d.missingProduct || d.soldOut || d.overStock),
+    [detailedItems]
+  );
 
   const subtotalNaira = useMemo(
     () => detailedItems.reduce((sum, item) => sum + item.lineTotalNaira, 0),
@@ -261,8 +304,15 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     return Math.min(subtotalNaira, appliedPromo.discountNaira);
   }, [appliedPromo, detailedItems.length, subtotalNaira]);
 
-  const deliveryFeeNaira =
+  const baseDeliveryFeeNaira =
     detailedItems.length > 0 ? activeDeliveryZone.feeNaira : 0;
+  const deliveryFeeNaira = appliedPromo?.freeDelivery
+    ? Math.max(
+        0,
+        baseDeliveryFeeNaira -
+          (appliedPromo.deliveryDiscountNaira || baseDeliveryFeeNaira)
+      )
+    : baseDeliveryFeeNaira;
   const discountedSubtotal = Math.max(0, subtotalNaira - discountNaira);
   const baseOrderNaira = discountedSubtotal + deliveryFeeNaira;
   const paystackFeeNaira =
@@ -276,12 +326,19 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       return;
     }
     let cancelled = false;
-    void validatePromoCode(appliedPromo.code, subtotalNaira).then((res) => {
+    void validatePromoCode(
+      appliedPromo.code,
+      subtotalNaira,
+      baseDeliveryFeeNaira,
+      email.trim()
+    ).then((res) => {
       if (cancelled) return;
       if (res.ok && res.code && typeof res.discountNaira === 'number') {
         setAppliedPromo({
           code: res.code,
           discountNaira: res.discountNaira,
+          freeDelivery: Boolean(res.freeDelivery),
+          deliveryDiscountNaira: Number(res.deliveryDiscountNaira || 0),
           label: res.label || '',
         });
       } else {
@@ -292,7 +349,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [subtotalNaira, appliedPromo?.code, validatePromoCode]);
+  }, [subtotalNaira, baseDeliveryFeeNaira, email, appliedPromo?.code, validatePromoCode]);
 
   if (!isOpen) return null;
 
@@ -317,7 +374,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     }
     setApplyingPromo(true);
     setPromoError('');
-    const res = await validatePromoCode(code, subtotalNaira);
+    const res = await validatePromoCode(
+      code,
+      subtotalNaira,
+      baseDeliveryFeeNaira,
+      email.trim()
+    );
     setApplyingPromo(false);
     if (!res.ok || !res.code || typeof res.discountNaira !== 'number') {
       setPromoError(res.error || 'Invalid or expired discount code.');
@@ -326,17 +388,24 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     setAppliedPromo({
       code: res.code,
       discountNaira: res.discountNaira,
+      freeDelivery: Boolean(res.freeDelivery),
+      deliveryDiscountNaira: Number(res.deliveryDiscountNaira || 0),
       label: res.label || '',
     });
     setPromoInput('');
   };
 
-  const handleProceedToPaystack = (e: React.FormEvent) => {
+  const handleProceedToPaystack = async (e: React.FormEvent) => {
     e.preventDefault();
     if (openingPaystack || processingPay) return;
 
     if (detailedItems.length === 0) {
       setErrorMsg('Your cart is empty. Find something pretty.');
+      return;
+    }
+    if (hasUnavailableItems) {
+      setErrorMsg('Please remove or adjust unavailable items in your cart.');
+      setView('cart');
       return;
     }
 
@@ -509,6 +578,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       items: detailedItems.map((d) => ({
         productId: d.product.id,
         variant: d.variant,
+        variantId: d.variantId,
         quantity: d.quantity,
       })),
       customerName: customerName.trim(),
@@ -521,6 +591,28 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       note: note.trim(),
       discountCode: appliedPromo?.code,
     };
+
+    // Reserve stock & validate server totals/discount before launching Paystack (10.2 & 10.6)
+    setOpeningPaystack(true);
+    const valRes = await validateCheckout({
+      reference,
+      items: checkoutPayload.items,
+      deliveryType: finalDeliveryType,
+      addressFields: finalAddressFields,
+      discountCode: appliedPromo?.code,
+      email: checkoutPayload.email,
+    });
+    if (!valRes.ok || !valRes.data) {
+      setOpeningPaystack(false);
+      setErrorMsg(valRes.error || 'Some items in your cart are unavailable.');
+      void refreshCatalog();
+      return;
+    }
+
+    const verifiedTotalNaira = valRes.data.totalNaira;
+    const verifiedDeliveryFeeNaira = valRes.data.deliveryFeeNaira;
+    const verifiedDiscountNaira = valRes.data.discountNaira;
+    const verifiedPaystackFeeNaira = valRes.data.paystackFeeNaira;
 
     const itemsSummary = detailedItems
       .map((i) => `${i.quantity}x ${i.product.name} (${i.variant})`)
@@ -535,11 +627,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       recipient_phone: finalRecipientPhone,
       delivery_address: finalAddressText,
       delivery_note: note.trim() || 'None',
-      subtotal_ngn: subtotalNaira,
-      discount_ngn: discountNaira,
+      subtotal_ngn: valRes.data.subtotalNaira,
+      discount_ngn: verifiedDiscountNaira,
       discount_code: appliedPromo?.code || '',
-      delivery_fee_ngn: deliveryFeeNaira,
-      processing_fee_ngn: paystackFeeNaira,
+      delivery_fee_ngn: verifiedDeliveryFeeNaira,
+      processing_fee_ngn: verifiedPaystackFeeNaira,
       custom_fields: [
         {
           display_name: 'Customer Name',
@@ -580,12 +672,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       (publicKey.startsWith('pk_live_') || publicKey.startsWith('pk_test_')) &&
       window.PaystackPop
     ) {
-      setOpeningPaystack(true);
       try {
         const handler = window.PaystackPop.setup({
           key: publicKey,
           email: checkoutPayload.email,
-          amount: Math.round(totalNaira * 100),
+          amount: Math.round(verifiedTotalNaira * 100),
           currency: 'NGN',
           ref: checkoutPayload.reference,
           metadata: paystackMetadata,
@@ -614,7 +705,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             void recordAbandonedTransaction({
               reference: checkoutPayload.reference,
               email: checkoutPayload.email,
-              amountNaira: totalNaira,
+              amountNaira: verifiedTotalNaira,
             });
             setErrorMsg('Payment not completed. Your cart is still saved.');
           },
@@ -627,12 +718,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       return;
     }
 
+    setOpeningPaystack(false);
     setPendingDraft({
       reference,
       email: checkoutPayload.email,
       recipientName: finalRecipientName,
       addressText: finalAddressText,
-      totalNaira,
+      totalNaira: verifiedTotalNaira,
       payload: checkoutPayload,
     });
     setView('paystack-modal');
@@ -746,14 +838,15 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 <ul className="divide-y divide-[#F5C3D3]">
                   {detailedItems.map((item) => (
                     <li
-                      key={`${item.productId}-${item.variant}`}
+                      key={`${item.productId}-${item.variantId || item.variant}`}
                       className="py-4 flex gap-4"
                     >
                       <div className="w-20 h-20 rounded-xl overflow-hidden border border-[#F5C3D3] bg-[#FCE7EE] shrink-0">
                         <ProductImage
-                          src={item.product.image}
-                          alt={item.product.name}
-                          titleFallback={item.product.name}
+                          src={item.product?.image || ''}
+                          alt={item.product?.name || 'Item'}
+                          titleFallback={item.product?.name || 'Item'}
+                          className={item.soldOut ? 'opacity-60 grayscale-[20%]' : ''}
                         />
                       </div>
 
@@ -769,19 +862,28 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                               }}
                               className="font-display text-base font-semibold text-[#3A1626] hover:text-[#D13069] block leading-snug"
                             >
-                              {item.product.name}
+                              {item.product?.name || 'Unavailable item'}
                             </a>
                             <p className="text-xs text-[#7C5666] mt-0.5">
                               {item.variant}
                             </p>
+                            {item.soldOut || item.missingProduct ? (
+                              <p className="text-xs font-medium text-[#9C1F4C] mt-1">
+                                No longer available
+                              </p>
+                            ) : item.overStock ? (
+                              <p className="text-xs font-medium text-[#9C1F4C] mt-1">
+                                Only {item.availableStock} left — reduce quantity
+                              </p>
+                            ) : null}
                           </div>
 
                           <button
                             type="button"
                             onClick={() =>
-                              onRemoveItem(item.productId, item.variant)
+                              onRemoveItem(item.productId, item.variant, item.variantId)
                             }
-                            aria-label={`Remove ${item.product.name}`}
+                            aria-label={`Remove ${item.product?.name || 'item'}`}
                             className="p-1.5 text-[#7C5666] hover:text-[#9C1F4C] cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -793,9 +895,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                             <button
                               type="button"
                               onClick={() =>
-                                onUpdateQty(item.productId, item.variant, -1)
+                                onUpdateQty(item.productId, item.variant, -1, item.variantId)
                               }
-                              aria-label={`Decrease quantity of ${item.product.name}`}
+                              aria-label={`Decrease quantity of ${item.product?.name || 'item'}`}
                               className="w-8 h-8 flex items-center justify-center text-[#3A1626] hover:text-[#D13069] cursor-pointer"
                             >
                               <Minus className="w-3.5 h-3.5" />
@@ -805,11 +907,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                             </span>
                             <button
                               type="button"
+                              disabled={item.soldOut || item.quantity >= item.availableStock}
                               onClick={() =>
-                                onUpdateQty(item.productId, item.variant, 1)
+                                onUpdateQty(item.productId, item.variant, 1, item.variantId)
                               }
-                              aria-label={`Increase quantity of ${item.product.name}`}
-                              className="w-8 h-8 flex items-center justify-center text-[#3A1626] hover:text-[#D13069] cursor-pointer"
+                              aria-label={`Increase quantity of ${item.product?.name || 'item'}`}
+                              className="w-8 h-8 flex items-center justify-center text-[#3A1626] hover:text-[#D13069] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                               <Plus className="w-3.5 h-3.5" />
                             </button>
@@ -1415,14 +1518,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 />
               </div>
 
-              {/* Discount Code Input */}
+              {/* Discount Code Toggle & Input (10.6) */}
               <div className="space-y-1.5">
-                <label
-                  htmlFor="co-promo"
-                  className="block text-sm font-medium text-[#3A1626]"
-                >
-                  Discount code (optional)
-                </label>
                 {appliedPromo ? (
                   <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 min-h-[48px] rounded-xl bg-[#FCE7EE] border-[1.5px] border-[#D13069] text-sm">
                     <span className="font-medium text-[#3A1626]">
@@ -1442,31 +1539,49 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       Remove
                     </button>
                   </div>
+                ) : !showPromoBox && !promoError ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowPromoBox(true)}
+                    className="text-xs font-medium text-[#D13069] hover:text-[#9C1F4C] underline cursor-pointer"
+                  >
+                    Add a discount code
+                  </button>
                 ) : (
-                  <div className="flex gap-2">
-                    <input
-                      id="co-promo"
-                      type="text"
-                      value={promoInput}
-                      onChange={(e) => {
-                        setPromoInput(e.target.value);
-                        if (promoError) setPromoError('');
-                      }}
-                      placeholder="Try PRETTY10"
-                      className="flex-1 px-3.5 py-2.5 min-h-[48px] rounded-xl bg-[#FFF6F9] border-[1.5px] border-[#F5C3D3] text-sm text-[#3A1626] uppercase placeholder:normal-case focus:border-[#D13069] focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      disabled={applyingPromo}
-                      onClick={handleApplyPromo}
-                      className="px-5 py-2.5 min-h-[48px] rounded-full border border-[#F5C3D3] bg-[#FFF6F9] hover:border-[#D13069] text-sm font-medium text-[#3A1626] transition-colors cursor-pointer"
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="co-promo"
+                      className="block text-sm font-medium text-[#3A1626]"
                     >
-                      {applyingPromo ? 'Applying…' : 'Apply'}
-                    </button>
+                      Discount code
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        id="co-promo"
+                        type="text"
+                        value={promoInput}
+                        onChange={(e) => {
+                          setPromoInput(e.target.value);
+                          if (promoError) setPromoError('');
+                        }}
+                        placeholder="Enter discount code"
+                        className="flex-1 px-3.5 py-2.5 min-h-[48px] rounded-xl bg-[#FFF6F9] border-[1.5px] border-[#F5C3D3] text-sm text-[#3A1626] uppercase placeholder:normal-case focus:border-[#D13069] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={applyingPromo}
+                        onClick={handleApplyPromo}
+                        className="px-5 py-2.5 min-h-[48px] rounded-full border border-[#F5C3D3] bg-[#FFF6F9] hover:border-[#D13069] text-sm font-medium text-[#3A1626] transition-colors cursor-pointer"
+                      >
+                        {applyingPromo ? 'Applying…' : 'Apply'}
+                      </button>
+                    </div>
                   </div>
                 )}
                 {promoError && (
-                  <p className="text-xs text-[#9C1F4C]">{promoError}</p>
+                  <p role="alert" className="text-xs text-[#9C1F4C]">
+                    {promoError}
+                  </p>
                 )}
               </div>
 
@@ -1480,18 +1595,27 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 </div>
                 {discountNaira > 0 && appliedPromo && (
                   <div className="flex justify-between text-[#9C1F4C]">
-                    <span>Discount ({appliedPromo.code})</span>
+                    <span>Code {appliedPromo.code}</span>
                     <span className="tabular-nums font-medium">
-                      -{formatNaira(discountNaira)}
+                      −{formatNaira(discountNaira)}
                     </span>
                   </div>
                 )}
                 <div className="flex justify-between text-[#7C5666]">
                   <span>Delivery ({activeDeliveryZone.name})</span>
                   <span className="tabular-nums text-[#3A1626]">
-                    {deliveryFeeNaira === 0
-                      ? 'Free'
-                      : formatNaira(deliveryFeeNaira)}
+                    {appliedPromo?.freeDelivery && baseDeliveryFeeNaira > 0 ? (
+                      <>
+                        <span className="line-through text-[#7C5666] mr-1.5">
+                          {formatNaira(baseDeliveryFeeNaira)}
+                        </span>
+                        <strong className="text-[#9C1F4C]">Free</strong>
+                      </>
+                    ) : deliveryFeeNaira === 0 ? (
+                      'Free'
+                    ) : (
+                      formatNaira(deliveryFeeNaira)
+                    )}
                   </span>
                 </div>
                 <div>
@@ -1752,10 +1876,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             </p>
             <button
               type="button"
+              disabled={hasUnavailableItems}
               onClick={() => setView('checkout')}
-              className="w-full py-3.5 min-h-[48px] rounded-full bg-[#D13069] hover:bg-[#9C1F4C] text-white font-medium text-base transition-colors cursor-pointer"
+              className="w-full py-3.5 min-h-[48px] rounded-full bg-[#D13069] hover:bg-[#9C1F4C] disabled:bg-[#F5C3D3] disabled:text-[#7C5666] disabled:cursor-not-allowed text-white font-medium text-base transition-colors cursor-pointer"
             >
-              Checkout
+              {hasUnavailableItems ? 'Update unavailable items to check out' : 'Checkout'}
             </button>
           </div>
         )}

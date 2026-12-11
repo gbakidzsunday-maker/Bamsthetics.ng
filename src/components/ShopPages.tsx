@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
-  ArrowLeft,
   ArrowRight,
   Check,
   CheckCircle2,
   Heart,
+  ImagePlus,
   Instagram,
   Mail,
   MapPin,
@@ -15,24 +15,36 @@ import {
   Search,
   Shuffle,
   ShoppingBag,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
   CONFIG,
+  Category,
   DELIVERY_ZONES,
   Product,
   ReviewRecord,
   apiFetch,
   formatNaira,
+  formatOptionVariantLabel,
+  formatReviewerDisplayName,
   getCategoryBySlug,
+  getProductAvailableStock,
   getProductById,
+  isProductSoldOut,
+  resolveProductUnitPrice,
 } from '../data/store';
 import { BrandMonogram, ProductImage } from './BrandMark';
 import { ProductCard } from './ProductCard';
 
 interface SharedPageProps {
   onNavigate: (hash: string) => void;
-  onAddToCart: (product: Product, variant: string, quantity: number) => void;
+  onAddToCart: (
+    product: Product,
+    variant: string,
+    quantity: number,
+    variantId?: string
+  ) => void;
 }
 
 const DISCOVER_STORAGE_KEY = 'bamsthetics_discover_mix_v1';
@@ -65,12 +77,35 @@ export const HomeView: React.FC<
   SharedPageProps & {
     scrollToShopSignal: number;
     requestedSort?: string;
+    initialQuery?: string;
+    initialMinPrice?: string;
+    initialMaxPrice?: string;
+    initialInStock?: boolean;
+    isShop?: boolean;
   }
-> = ({ onNavigate, onAddToCart, requestedSort }) => {
+> = ({
+  onNavigate,
+  onAddToCart,
+  requestedSort,
+  initialQuery,
+  initialMinPrice,
+  initialMaxPrice,
+  initialInStock,
+}) => {
   const { categories, products } = useAuth();
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [shopSort, setShopSort] = useState<'featured' | 'newest' | 'price_asc' | 'price_desc'>('featured');
+  const [searchQuery, setSearchQuery] = useState(initialQuery || '');
+  const [shopSort, setShopSort] = useState<
+    'featured' | 'newest' | 'bestsellers' | 'price_asc' | 'price_desc'
+  >('featured');
+  const [minPrice, setMinPrice] = useState(initialMinPrice || '');
+  const [maxPrice, setMaxPrice] = useState(initialMaxPrice || '');
+  const [inStockOnly, setInStockOnly] = useState(Boolean(initialInStock));
+  const [shopPage, setShopPage] = useState(1);
+  const [shopResults, setShopResults] = useState<Product[] | null>(null);
+  const [shopTotal, setShopTotal] = useState<number>(0);
+  const [shopHasMore, setShopHasMore] = useState<boolean>(false);
+  const [shopLoading, setShopLoading] = useState<boolean>(false);
 
   const [newArrivals, setNewArrivals] = useState<Product[] | null>(null);
   const [bestsellers, setBestsellers] = useState<Product[] | null>(null);
@@ -78,11 +113,71 @@ export const HomeView: React.FC<
   const [discoverLoading, setDiscoverLoading] = useState<boolean>(true);
   const [shuffling, setShuffling] = useState<boolean>(false);
 
+  // Home 1-line newsletter state
+  const [newsletterEmail, setNewsletterEmail] = useState('');
+  const [newsletterLoading, setNewsletterLoading] = useState(false);
+  const [newsletterSuccess, setNewsletterSuccess] = useState('');
+  const [newsletterCode, setNewsletterCode] = useState('');
+  const [newsletterError, setNewsletterError] = useState('');
+
   useEffect(() => {
-    if (requestedSort === 'newest') {
-      setShopSort('newest');
+    if (
+      requestedSort === 'newest' ||
+      requestedSort === 'bestsellers' ||
+      requestedSort === 'price_asc' ||
+      requestedSort === 'price_desc' ||
+      requestedSort === 'featured'
+    ) {
+      setShopSort(requestedSort);
     }
   }, [requestedSort]);
+
+  useEffect(() => {
+    if (typeof initialQuery === 'string') {
+      setSearchQuery(initialQuery);
+      setShopPage(1);
+    }
+  }, [initialQuery]);
+
+  useEffect(() => {
+    if (typeof initialMinPrice === 'string') setMinPrice(initialMinPrice);
+  }, [initialMinPrice]);
+
+  useEffect(() => {
+    if (typeof initialMaxPrice === 'string') setMaxPrice(initialMaxPrice);
+  }, [initialMaxPrice]);
+
+  useEffect(() => {
+    if (typeof initialInStock === 'boolean') setInStockOnly(initialInStock);
+  }, [initialInStock]);
+
+  const syncShopQueryToUrl = useCallback(
+    (next: {
+      q?: string;
+      sort?: string;
+      minPrice?: string;
+      maxPrice?: string;
+      inStock?: boolean;
+    }) => {
+      const params = new URLSearchParams();
+      const qVal = (next.q ?? searchQuery).trim();
+      const sortVal = next.sort ?? shopSort;
+      const minVal = (next.minPrice ?? minPrice).trim();
+      const maxVal = (next.maxPrice ?? maxPrice).trim();
+      const stockVal = next.inStock ?? inStockOnly;
+      if (qVal) params.set('q', qVal);
+      if (sortVal && sortVal !== 'featured') params.set('sort', sortVal);
+      if (minVal) params.set('minPrice', minVal);
+      if (maxVal) params.set('maxPrice', maxVal);
+      if (stockVal) params.set('inStock', 'true');
+      const qs = params.toString();
+      const targetHash = qs ? `#/shop?${qs}` : '#/shop';
+      if (window.location.hash.startsWith('#/shop') || qs) {
+        window.history.replaceState(null, '', targetHash);
+      }
+    },
+    [searchQuery, shopSort, minPrice, maxPrice, inStockOnly]
+  );
 
   // Load New arrivals (4) + Bestsellers (4) + Discover something new (8)
   useEffect(() => {
@@ -100,13 +195,15 @@ export const HomeView: React.FC<
       const resolvedNew =
         newRes.ok && newRes.data?.products
           ? newRes.data.products
-          : products.filter((p) => p.inStock !== false).slice(-4).reverse();
+          : products.filter((p) => !isProductSoldOut(p)).slice(-4).reverse();
 
       const resolvedBest =
         bestRes.ok && bestRes.data?.products
           ? bestRes.data.products
           : products
-              .filter((p) => p.inStock !== false && (p.featured || p.statusNote === 'Best Seller'))
+              .filter(
+                (p) => !isProductSoldOut(p) && (p.featured || p.statusNote === 'Best Seller')
+              )
               .slice(0, 4);
 
       setNewArrivals(resolvedNew);
@@ -127,7 +224,7 @@ export const HomeView: React.FC<
                 .map((id) => products.find((p) => p.id === id))
                 .filter(
                   (p): p is Product =>
-                    Boolean(p) && p!.inStock !== false && !excludeIds.includes(p!.id)
+                    Boolean(p) && !isProductSoldOut(p!) && !excludeIds.includes(p!.id)
                 );
               if (restored.length > 0) {
                 setDiscoverItems(restored);
@@ -170,6 +267,44 @@ export const HomeView: React.FC<
     };
   }, [products]);
 
+  // Fetch paginated/filtered shop grid from /products/search
+  useEffect(() => {
+    let active = true;
+    setShopLoading(true);
+    const params = new URLSearchParams({
+      sort: shopSort,
+      page: String(shopPage),
+      limit: '12',
+    });
+    if (searchQuery.trim()) params.set('q', searchQuery.trim());
+    if (selectedCategory !== 'all') params.set('category', selectedCategory);
+    if (minPrice.trim()) params.set('minPrice', minPrice.trim());
+    if (maxPrice.trim()) params.set('maxPrice', maxPrice.trim());
+    if (inStockOnly) params.set('inStock', 'true');
+
+    apiFetch<{
+      products: Product[];
+      total: number;
+      hasMore: boolean;
+    }>(`/products/search?${params.toString()}`).then((res) => {
+      if (!active) return;
+      setShopLoading(false);
+      if (res.ok && res.data) {
+        setShopResults((prev) =>
+          shopPage === 1 || !prev
+            ? res.data!.products
+            : [...prev, ...res.data!.products.filter((np) => !prev.some((ep) => ep.id === np.id))]
+        );
+        setShopTotal(res.data.total);
+        setShopHasMore(res.data.hasMore);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [searchQuery, selectedCategory, shopSort, minPrice, maxPrice, inStockOnly, shopPage]);
+
   const handleShuffle = useCallback(async () => {
     setShuffling(true);
     const excludeIds = Array.from(
@@ -202,18 +337,25 @@ export const HomeView: React.FC<
     }
   }, [newArrivals, bestsellers, discoverItems]);
 
-  const filteredProducts = useMemo(() => {
+  const fallbackFilteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const min = Number(minPrice || 0);
+    const max = Number(maxPrice || 0);
     const list = products.filter((p) => {
       const matchesCat =
-        selectedCategory === 'all' || p.categorySlug === selectedCategory;
+        selectedCategory === 'all' ||
+        p.categorySlug === selectedCategory ||
+        Boolean(p.categories?.includes(selectedCategory));
+      const matchesStock = !inStockOnly || !isProductSoldOut(p);
+      const matchesMin = !min || p.priceNaira >= min;
+      const matchesMax = !max || p.priceNaira <= max;
       const matchesQuery =
         !q ||
         p.name.toLowerCase().includes(q) ||
         p.shortNote.toLowerCase().includes(q) ||
         (getCategoryBySlug(p.categorySlug, categories)?.name.toLowerCase().includes(q) ??
           false);
-      return matchesCat && matchesQuery;
+      return matchesCat && matchesStock && matchesMin && matchesMax && matchesQuery;
     });
 
     if (shopSort === 'price_asc') {
@@ -230,12 +372,72 @@ export const HomeView: React.FC<
     return [...list].sort(
       (a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured))
     );
-  }, [products, categories, selectedCategory, searchQuery, shopSort]);
+  }, [products, categories, selectedCategory, searchQuery, shopSort, minPrice, maxPrice, inStockOnly]);
+
+  const displayedShopProducts = shopResults ?? fallbackFilteredProducts.slice(0, shopPage * 12);
+  const displayedShopTotal = shopResults ? shopTotal : fallbackFilteredProducts.length;
+  const displayedHasMore = shopResults
+    ? shopHasMore
+    : displayedShopProducts.length < fallbackFilteredProducts.length;
 
   const visibleCategories = useMemo(
-    () => categories.filter((c) => (c.productCount ?? 1) > 0),
+    () =>
+      categories.filter(
+        (c) =>
+          c.visible !== false &&
+          ((c.productCount ?? 0) > 0 || Boolean(c.showWhenEmpty))
+      ),
     [categories]
   );
+
+  const hasActiveFilters = Boolean(
+    searchQuery.trim() ||
+      selectedCategory !== 'all' ||
+      minPrice.trim() ||
+      maxPrice.trim() ||
+      inStockOnly
+  );
+
+  const clearAllFilters = () => {
+    setSelectedCategory('all');
+    setSearchQuery('');
+    setMinPrice('');
+    setMaxPrice('');
+    setInStockOnly(false);
+    setShopPage(1);
+    syncShopQueryToUrl({
+      q: '',
+      minPrice: '',
+      maxPrice: '',
+      inStock: false,
+    });
+  };
+
+  const handleHomeNewsletterSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNewsletterError('');
+    if (!newsletterEmail.trim()) {
+      setNewsletterError('Enter a valid email address.');
+      return;
+    }
+    setNewsletterLoading(true);
+    const res = await apiFetch<{
+      subscribed: boolean;
+      message?: string;
+      welcomeCode?: string;
+    }>('/newsletter', {
+      method: 'POST',
+      body: JSON.stringify({ email: newsletterEmail.trim() }),
+    });
+    setNewsletterLoading(false);
+    if (!res.ok) {
+      setNewsletterError(res.error ?? 'Enter a valid email address.');
+      return;
+    }
+    setNewsletterEmail('');
+    setNewsletterSuccess(res.data?.message || "You're on the list.");
+    setNewsletterCode(res.data?.welcomeCode || 'WELCOME10');
+  };
 
   const scrollToShop = () => {
     const el = document.getElementById('shop-section');
@@ -245,11 +447,11 @@ export const HomeView: React.FC<
   };
 
   const renderNewArrivals =
-    newArrivals ?? products.filter((p) => p.inStock !== false).slice(0, 4);
+    newArrivals ?? products.filter((p) => !isProductSoldOut(p)).slice(0, 4);
   const renderBestsellers =
     bestsellers ??
     products
-      .filter((p) => p.inStock !== false && (p.featured || p.statusNote === 'Best Seller'))
+      .filter((p) => !isProductSoldOut(p) && (p.featured || p.statusNote === 'Best Seller'))
       .slice(0, 4);
 
   return (
@@ -354,6 +556,7 @@ export const HomeView: React.FC<
                   e.preventDefault();
                   setSelectedCategory('all');
                   setShopSort('newest');
+                  setShopPage(1);
                   onNavigate('#/shop?sort=newest');
                 }}
                 className="text-sm font-medium text-[#D13069] hover:text-[#9C1F4C] hover:underline whitespace-nowrap shrink-0"
@@ -386,6 +589,19 @@ export const HomeView: React.FC<
               <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#3A1626]">
                 Bestsellers
               </h2>
+              <a
+                href="#/shop?sort=bestsellers"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setSelectedCategory('all');
+                  setShopSort('bestsellers');
+                  setShopPage(1);
+                  onNavigate('#/shop?sort=bestsellers');
+                }}
+                className="text-sm font-medium text-[#D13069] hover:text-[#9C1F4C] hover:underline whitespace-nowrap shrink-0"
+              >
+                View all →
+              </a>
             </div>
 
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 lg:gap-6">
@@ -511,6 +727,7 @@ export const HomeView: React.FC<
                 onClick={(e) => {
                   e.preventDefault();
                   setSelectedCategory('all');
+                  setShopPage(1);
                   scrollToShop();
                 }}
                 className="group bg-[#FFF6F9] border border-[#F5C3D3] rounded-2xl p-3 flex flex-col gap-3 transition-transform duration-200 hover:-translate-y-0.5"
@@ -544,13 +761,18 @@ export const HomeView: React.FC<
         className="border-t border-[#F5C3D3] py-12 lg:py-16"
       >
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-            <h2 className="font-display text-3xl sm:text-4xl font-bold text-[#3A1626]">
-              The shop
-            </h2>
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+            <div>
+              <h2 className="font-display text-3xl sm:text-4xl font-bold text-[#3A1626]">
+                The shop
+              </h2>
+              <p className="text-xs text-[#7C5666] mt-1 tabular-nums">
+                {displayedShopTotal} {displayedShopTotal === 1 ? 'item' : 'items'}
+              </p>
+            </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="relative flex-1 sm:w-64">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative flex-1 min-w-[200px] sm:w-64">
                 <Search
                   className="w-4 h-4 text-[#7C5666] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                   aria-hidden="true"
@@ -558,25 +780,82 @@ export const HomeView: React.FC<
                 <input
                   type="search"
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSearchQuery(val);
+                    setShopPage(1);
+                    syncShopQueryToUrl({ q: val });
+                  }}
                   placeholder="Search bags, tumblers, books..."
                   aria-label="Search products"
-                  className="w-full pl-10 pr-4 py-2.5 min-h-[48px] rounded-xl bg-[#FFF6F9] border-[1.5px] border-[#F5C3D3] text-sm text-[#3A1626] placeholder:text-[#7C5666] focus:border-[#D13069] focus:outline-none"
+                  className="w-full pl-10 pr-4 py-2.5 min-h-[44px] rounded-xl bg-[#FFF6F9] border-[1.5px] border-[#F5C3D3] text-sm text-[#3A1626] placeholder:text-[#7C5666] focus:border-[#D13069] focus:outline-none"
                 />
               </div>
 
+              <input
+                type="number"
+                min={0}
+                value={minPrice}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setMinPrice(val);
+                  setShopPage(1);
+                  syncShopQueryToUrl({ minPrice: val });
+                }}
+                placeholder="Min ₦"
+                aria-label="Minimum price"
+                className="w-24 px-3 py-2.5 min-h-[44px] rounded-xl bg-[#FFF6F9] border-[1.5px] border-[#F5C3D3] text-sm text-[#3A1626] focus:border-[#D13069] focus:outline-none"
+              />
+
+              <input
+                type="number"
+                min={0}
+                value={maxPrice}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setMaxPrice(val);
+                  setShopPage(1);
+                  syncShopQueryToUrl({ maxPrice: val });
+                }}
+                placeholder="Max ₦"
+                aria-label="Maximum price"
+                className="w-24 px-3 py-2.5 min-h-[44px] rounded-xl bg-[#FFF6F9] border-[1.5px] border-[#F5C3D3] text-sm text-[#3A1626] focus:border-[#D13069] focus:outline-none"
+              />
+
+              <label className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-xl bg-[#FFF6F9] border-[1.5px] border-[#F5C3D3] text-xs font-medium text-[#3A1626] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={inStockOnly}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setInStockOnly(checked);
+                    setShopPage(1);
+                    syncShopQueryToUrl({ inStock: checked });
+                  }}
+                  className="accent-[#D13069]"
+                />
+                <span>In stock only</span>
+              </label>
+
               <select
                 value={shopSort}
-                onChange={(e) =>
-                  setShopSort(
-                    e.target.value as 'featured' | 'newest' | 'price_asc' | 'price_desc'
-                  )
-                }
+                onChange={(e) => {
+                  const nextSort = e.target.value as
+                    | 'featured'
+                    | 'newest'
+                    | 'bestsellers'
+                    | 'price_asc'
+                    | 'price_desc';
+                  setShopSort(nextSort);
+                  setShopPage(1);
+                  syncShopQueryToUrl({ sort: nextSort });
+                }}
                 aria-label="Sort shop products"
-                className="px-3.5 py-2.5 min-h-[48px] rounded-xl bg-[#FFF6F9] border-[1.5px] border-[#F5C3D3] text-sm text-[#3A1626] focus:border-[#D13069] focus:outline-none"
+                className="px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#FFF6F9] border-[1.5px] border-[#F5C3D3] text-sm text-[#3A1626] focus:border-[#D13069] focus:outline-none"
               >
                 <option value="featured">Featured</option>
                 <option value="newest">Newest</option>
+                <option value="bestsellers">Bestsellers</option>
                 <option value="price_asc">Price: Low to High</option>
                 <option value="price_desc">Price: High to Low</option>
               </select>
@@ -589,19 +868,6 @@ export const HomeView: React.FC<
             aria-label="Product categories"
             className="flex flex-wrap items-center gap-2"
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={selectedCategory === 'all'}
-              onClick={() => setSelectedCategory('all')}
-              className={`px-4 py-2 min-h-[40px] rounded-full text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                selectedCategory === 'all'
-                  ? 'bg-[#D13069] text-white'
-                  : 'bg-[#FFF6F9] border border-[#F5C3D3] text-[#3A1626] hover:border-[#D13069] hover:text-[#D13069]'
-              }`}
-            >
-              Everything
-            </button>
             {visibleCategories.map((cat) => {
               const isActive = selectedCategory === cat.slug;
               return (
@@ -610,7 +876,10 @@ export const HomeView: React.FC<
                   type="button"
                   role="tab"
                   aria-selected={isActive}
-                  onClick={() => setSelectedCategory(cat.slug)}
+                  onClick={() => {
+                    setSelectedCategory(cat.slug);
+                    setShopPage(1);
+                  }}
                   className={`px-4 py-2 min-h-[40px] rounded-full text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     isActive
                       ? 'bg-[#D13069] text-white'
@@ -621,45 +890,225 @@ export const HomeView: React.FC<
                 </button>
               );
             })}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={selectedCategory === 'all'}
+              onClick={() => {
+                setSelectedCategory('all');
+                setShopPage(1);
+              }}
+              className={`px-4 py-2 min-h-[40px] rounded-full text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                selectedCategory === 'all'
+                  ? 'bg-[#D13069] text-white'
+                  : 'bg-[#FFF6F9] border border-[#F5C3D3] text-[#3A1626] hover:border-[#D13069] hover:text-[#D13069]'
+              }`}
+            >
+              Everything
+            </button>
           </div>
 
-          {filteredProducts.length === 0 ? (
-            <div className="bg-[#FFF6F9] border border-[#F5C3D3] rounded-2xl p-10 text-center space-y-3">
-              <p className="font-display text-xl font-semibold text-[#3A1626]">
-                No matching pieces found
-              </p>
-              <p className="text-sm text-[#7C5666]">
-                Try clearing your search or switching back to Everything.
-              </p>
+          {/* Active removable filter chips */}
+          {hasActiveFilters && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {searchQuery.trim() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setShopPage(1);
+                    syncShopQueryToUrl({ q: '' });
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#FFF6F9] border border-[#F5C3D3] text-[#3A1626] hover:border-[#D13069] cursor-pointer"
+                >
+                  <span>Search: &ldquo;{searchQuery.trim()}&rdquo;</span>
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+              {selectedCategory !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory('all');
+                    setShopPage(1);
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#FFF6F9] border border-[#F5C3D3] text-[#3A1626] hover:border-[#D13069] cursor-pointer"
+                >
+                  <span>
+                    Category:{' '}
+                    {getCategoryBySlug(selectedCategory, categories)?.name || selectedCategory}
+                  </span>
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+              {minPrice.trim() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMinPrice('');
+                    setShopPage(1);
+                    syncShopQueryToUrl({ minPrice: '' });
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#FFF6F9] border border-[#F5C3D3] text-[#3A1626] hover:border-[#D13069] cursor-pointer"
+                >
+                  <span>Min: ₦{Number(minPrice).toLocaleString('en-NG')}</span>
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+              {maxPrice.trim() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMaxPrice('');
+                    setShopPage(1);
+                    syncShopQueryToUrl({ maxPrice: '' });
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#FFF6F9] border border-[#F5C3D3] text-[#3A1626] hover:border-[#D13069] cursor-pointer"
+                >
+                  <span>Max: ₦{Number(maxPrice).toLocaleString('en-NG')}</span>
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+              {inStockOnly && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInStockOnly(false);
+                    setShopPage(1);
+                    syncShopQueryToUrl({ inStock: false });
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#FFF6F9] border border-[#F5C3D3] text-[#3A1626] hover:border-[#D13069] cursor-pointer"
+                >
+                  <span>In stock only</span>
+                  <X className="w-3 h-3" />
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => {
-                  setSelectedCategory('all');
-                  setSearchQuery('');
-                }}
-                className="inline-flex items-center px-6 py-3 min-h-[48px] rounded-full bg-[#D13069] hover:bg-[#9C1F4C] text-white text-sm font-medium cursor-pointer"
+                onClick={clearAllFilters}
+                className="text-[#D13069] font-medium hover:underline px-2 py-1 cursor-pointer"
               >
-                Show everything
+                Clear all
+              </button>
+            </div>
+          )}
+
+          {displayedShopProducts.length === 0 && !shopLoading ? (
+            <div className="bg-[#FFF6F9] border border-[#F5C3D3] rounded-2xl p-10 text-center space-y-4">
+              <p className="font-display text-xl font-semibold text-[#3A1626]">
+                {searchQuery.trim()
+                  ? `No results for '${searchQuery.trim()}'. Try another word or browse the categories.`
+                  : 'No matching pieces found.'}
+              </p>
+              <div className="flex flex-wrap justify-center gap-2 pt-1">
+                {visibleCategories.map((cat) => (
+                  <button
+                    key={cat.slug}
+                    type="button"
+                    onClick={() => onNavigate(`#/category/${cat.slug}`)}
+                    className="px-4 py-2 rounded-full bg-[#FCE7EE] border border-[#F5C3D3] text-xs font-medium text-[#3A1626] hover:border-[#D13069] hover:text-[#D13069] cursor-pointer"
+                  >
+                    {cat.name}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="inline-flex items-center px-6 py-3 min-h-[44px] rounded-full bg-[#D13069] hover:bg-[#9C1F4C] text-white text-sm font-medium cursor-pointer"
+              >
+                Clear filters
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 lg:gap-6">
-              {filteredProducts.map((product) => (
-                <ProductCard
-                  key={product.id}
-                  product={product}
-                  onOpenProduct={(id) => onNavigate(`#/product/${id}`)}
-                  onQuickAdd={(p) =>
-                    onAddToCart(p, p.variants?.[0] ?? 'Standard', 1)
-                  }
-                />
-              ))}
-            </div>
+            <>
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 lg:gap-6">
+                {displayedShopProducts.map((product) => (
+                  <ProductCard
+                    key={product.id}
+                    product={product}
+                    onOpenProduct={(id) => onNavigate(`#/product/${id}`)}
+                    onQuickAdd={(p) =>
+                      onAddToCart(p, p.variants?.[0] ?? 'Standard', 1)
+                    }
+                  />
+                ))}
+              </div>
+
+              {displayedHasMore && (
+                <div className="flex justify-center pt-4">
+                  <button
+                    type="button"
+                    disabled={shopLoading}
+                    onClick={() => setShopPage((p) => p + 1)}
+                    className="px-7 py-3 min-h-[46px] rounded-full border-[1.5px] border-[#D13069] bg-[#FFF6F9] hover:bg-[#F5C3D3] text-[#D13069] text-sm font-medium cursor-pointer disabled:opacity-60"
+                  >
+                    {shopLoading ? 'Loading…' : 'Load more'}
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
       </section>
 
-      {/* 7. How it works & Delivery Summary */}
+      {/* 7. 1-Line Newsletter Signup Section */}
+      <section className="border-t border-[#F5C3D3] bg-[#FFF6F9] py-10 lg:py-12">
+        <div className="max-w-[760px] mx-auto px-4 sm:px-6 text-center space-y-4">
+          <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#3A1626]">
+            First dibs on new arrivals
+          </h2>
+          {newsletterSuccess ? (
+            <p className="inline-block px-5 py-3 rounded-2xl bg-[#FCE7EE] border border-[#D13069] text-sm text-[#3A1626]">
+              <strong className="text-[#D13069]">{newsletterSuccess}</strong>{' '}
+              {newsletterCode && (
+                <span>
+                  Use code <strong className="text-[#9C1F4C]">{newsletterCode}</strong> for 10% off.
+                </span>
+              )}
+            </p>
+          ) : (
+            <form
+              onSubmit={handleHomeNewsletterSubmit}
+              className="max-w-[440px] mx-auto flex flex-col sm:flex-row gap-2"
+              noValidate
+            >
+              <label htmlFor="home-newsletter-email" className="sr-only">
+                Email address
+              </label>
+              <input
+                id="home-newsletter-email"
+                type="email"
+                value={newsletterEmail}
+                onChange={(e) => {
+                  setNewsletterEmail(e.target.value);
+                  if (newsletterError) setNewsletterError('');
+                }}
+                placeholder="Email address"
+                className="flex-1 px-4 py-2.5 min-h-[46px] rounded-full bg-[#FFF6F9] border-[1.5px] border-[#F5C3D3] text-sm text-[#3A1626] focus:border-[#D13069] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={newsletterLoading}
+                className="px-6 py-2.5 min-h-[46px] rounded-full bg-[#D13069] hover:bg-[#9C1F4C] text-white text-sm font-medium whitespace-nowrap cursor-pointer disabled:opacity-60"
+              >
+                {newsletterLoading ? 'Joining…' : 'Subscribe'}
+              </button>
+            </form>
+          )}
+          {newsletterError ? (
+            <p role="alert" className="text-xs text-[#9C1F4C]">
+              {newsletterError}
+            </p>
+          ) : (
+            <p className="text-xs text-[#7C5666]">
+              We email about new arrivals. Unsubscribe any time.
+            </p>
+          )}
+        </div>
+      </section>
+
+      {/* 8. How it works & Delivery Summary */}
       <section className="border-t border-[#F5C3D3] bg-[#FFF6F9]/50 py-12 lg:py-16">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
@@ -751,31 +1200,85 @@ export const HomeView: React.FC<
 /* -------------------------------------------------------------------------- */
 
 export const ProductDetailView: React.FC<
-  SharedPageProps & { productId: string }
-> = ({ productId, onNavigate, onAddToCart }) => {
-  const { user, categories, products, isInWishlist, toggleWishlist, showToast } = useAuth();
+  SharedPageProps & { productId: string; initialOrderNumber?: string }
+> = ({ productId, initialOrderNumber, onNavigate, onAddToCart }) => {
+  const {
+    user,
+    categories,
+    products,
+    isInWishlist,
+    toggleWishlist,
+    showToast,
+    uploadComplaintPhoto,
+  } = useAuth();
   const product = getProductById(productId, products);
+
   const [selectedVariant, setSelectedVariant] = useState<string>(
     product?.variants?.[0] ?? 'Standard'
   );
+  const [selectedOptions, setSelectedOptions] = useState<Record<string, string>>({});
   const [quantity, setQuantity] = useState(1);
   const [activeImgIdx, setActiveImgIdx] = useState(0);
+  const [overrideImageUrl, setOverrideImageUrl] = useState<string | null>(null);
   const [addedFeedback, setAddedFeedback] = useState(false);
 
   const [reviews, setReviews] = useState<ReviewRecord[]>([]);
+  const [revSummary, setRevSummary] = useState<{ avg: number; count: number }>({
+    avg: 0,
+    count: 0,
+  });
+  const [revOrderNumber, setRevOrderNumber] = useState(initialOrderNumber || '');
+  const [revEmail, setRevEmail] = useState(user?.email || '');
   const [revAuthor, setRevAuthor] = useState(user?.fullName || '');
   const [revRating, setRevRating] = useState(5);
   const [revText, setRevText] = useState('');
+  const [revPhotos, setRevPhotos] = useState<string[]>([]);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [revError, setRevError] = useState('');
   const [revSubmitted, setRevSubmitted] = useState(false);
 
   useEffect(() => {
+    setRevOrderNumber(initialOrderNumber || '');
+  }, [initialOrderNumber]);
+
+  useEffect(() => {
+    if (user) {
+      setRevAuthor((prev) => prev || user.fullName);
+      setRevEmail((prev) => prev || user.email);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    setQuantity(1);
+    setActiveImgIdx(0);
+    setOverrideImageUrl(null);
+    setRevSubmitted(false);
+    setRevError('');
+    if (product?.options && product.options.length > 0) {
+      const initialOpts: Record<string, string> = {};
+      for (const grp of product.options) {
+        if (grp.values.length === 1) {
+          initialOpts[grp.name] = grp.values[0];
+        }
+      }
+      setSelectedOptions(initialOpts);
+    } else {
+      setSelectedOptions({});
+    }
+    setSelectedVariant(product?.variants?.[0] ?? 'Standard');
+  }, [productId, product?.id]);
+
+  useEffect(() => {
     let active = true;
-    apiFetch<{ reviews: ReviewRecord[] }>(
+    apiFetch<{ reviews: ReviewRecord[]; ratingAverage?: number; ratingCount?: number }>(
       `/products/${encodeURIComponent(productId)}/reviews`
     ).then((res) => {
-      if (active && res.ok && res.data?.reviews) {
-        setReviews(res.data.reviews);
+      if (active && res.ok && res.data) {
+        setReviews(res.data.reviews || []);
+        setRevSummary({
+          avg: Number(res.data.ratingAverage || 0),
+          count: Number(res.data.ratingCount || 0),
+        });
       }
     });
     return () => {
@@ -796,17 +1299,110 @@ export const ProductDetailView: React.FC<
     .filter((p) => p.categorySlug === product.categorySlug && p.id !== product.id)
     .slice(0, 4);
 
+  const hasStructuredOptions = Boolean(product.options && product.options.length > 0);
+  const missingOptionGroup = hasStructuredOptions
+    ? product.options!.find((g) => !selectedOptions[g.name])
+    : undefined;
+
+  const matchedOptionVariant =
+    hasStructuredOptions && !missingOptionGroup && product.optionVariants
+      ? product.optionVariants.find((ov) =>
+          product.options!.every((g) => ov.options[g.name] === selectedOptions[g.name])
+        )
+      : undefined;
+
+  const chosenVariantLabel = hasStructuredOptions
+    ? matchedOptionVariant
+      ? formatOptionVariantLabel(matchedOptionVariant.options)
+      : product.options!
+          .map((g) => selectedOptions[g.name])
+          .filter(Boolean)
+          .join(' · ') || 'Standard'
+    : product.variants?.includes(selectedVariant)
+      ? selectedVariant
+      : product.variants?.[0] ?? 'Standard';
+
+  const activeVariantId = matchedOptionVariant?.id;
+  const activeUnitPrice = resolveProductUnitPrice(
+    product,
+    activeVariantId || chosenVariantLabel
+  );
+  const overallSoldOut = isProductSoldOut(product);
+  const activeStock = getProductAvailableStock(
+    product,
+    activeVariantId || (missingOptionGroup ? undefined : chosenVariantLabel)
+  );
+  const maxSelectableQty = Math.min(20, Math.max(1, activeStock));
+  const variantUnavailable =
+    overallSoldOut || (hasStructuredOptions && !missingOptionGroup && activeStock <= 0);
+
+  const isStructuredValueAvailable = (groupName: string, val: string): boolean => {
+    if (overallSoldOut) return false;
+    if (!product.optionVariants || product.optionVariants.length === 0) return true;
+    return product.optionVariants.some((ov) => {
+      if (ov.options[groupName] !== val) return false;
+      if (Number(ov.stock || 0) <= 0) return false;
+      return Object.entries(selectedOptions).every(
+        ([k, v]) => k === groupName || !v || ov.options[k] === v
+      );
+    });
+  };
+
+  const isLegacyVariantAvailable = (val: string): boolean => {
+    if (overallSoldOut) return false;
+    if (product.variantStock && typeof product.variantStock[val] === 'number') {
+      return Number(product.variantStock[val]) > 0;
+    }
+    return true;
+  };
+
+  const handleSelectOption = (groupName: string, val: string) => {
+    const next = { ...selectedOptions, [groupName]: val };
+    setSelectedOptions(next);
+    if (product.optionVariants && product.options) {
+      const allChosen = product.options.every((g) => Boolean(next[g.name]));
+      if (allChosen) {
+        const match = product.optionVariants.find((ov) =>
+          product.options!.every((g) => ov.options[g.name] === next[g.name])
+        );
+        if (match?.image) {
+          setOverrideImageUrl(match.image);
+        } else {
+          setOverrideImageUrl(null);
+        }
+      }
+    }
+  };
+
+  const handleUploadReviewPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || revPhotos.length >= 2) return;
+    setUploadingPhoto(true);
+    setRevError('');
+    const up = await uploadComplaintPhoto(file);
+    setUploadingPhoto(false);
+    if (!up.ok || !up.url) {
+      setRevError(up.error ?? 'Could not upload photo.');
+      return;
+    }
+    setRevPhotos((prev) => [...prev, up.url!].slice(0, 2));
+  };
+
   const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault();
     setRevError('');
-    const res = await apiFetch<{ review: ReviewRecord }>(
+    const res = await apiFetch<{ review: ReviewRecord; message?: string }>(
       `/products/${encodeURIComponent(product.id)}/reviews`,
       {
         method: 'POST',
         body: JSON.stringify({
+          orderNumber: revOrderNumber.trim(),
+          email: revEmail.trim(),
           authorName: revAuthor.trim(),
           rating: revRating,
           text: revText.trim(),
+          photos: revPhotos,
         }),
       }
     );
@@ -815,18 +1411,22 @@ export const ProductDetailView: React.FC<
       return;
     }
     setRevText('');
+    setRevPhotos([]);
     setRevSubmitted(true);
     showToast('Review submitted for studio approval');
   };
 
   const handleAdd = () => {
-    const chosenVariant = product.variants?.includes(selectedVariant)
-      ? selectedVariant
-      : product.variants?.[0] ?? 'Standard';
-    onAddToCart(product, chosenVariant, quantity);
+    if (overallSoldOut || missingOptionGroup || variantUnavailable) return;
+    const clampedQty = Math.min(maxSelectableQty, Math.max(1, quantity));
+    onAddToCart(product, chosenVariantLabel, clampedQty, activeVariantId);
     setAddedFeedback(true);
     window.setTimeout(() => setAddedFeedback(false), 1400);
   };
+
+  const displayedImage = overrideImageUrl || gallery[activeImgIdx] || product.image;
+  const displayRatingCount = revSummary.count || product.ratingCount || 0;
+  const displayRatingAvg = revSummary.avg || product.ratingAverage || 0;
 
   return (
     <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-16 space-y-16">
@@ -842,9 +1442,20 @@ export const ProductDetailView: React.FC<
           }}
           className="hover:text-[#D13069] hover:underline"
         >
+          Home
+        </a>
+        <span aria-hidden="true">›</span>
+        <a
+          href="#/shop"
+          onClick={(e) => {
+            e.preventDefault();
+            onNavigate('#/shop');
+          }}
+          className="hover:text-[#D13069] hover:underline"
+        >
           Shop
         </a>
-        <span aria-hidden="true">/</span>
+        <span aria-hidden="true">›</span>
         {category && (
           <>
             <a
@@ -857,7 +1468,7 @@ export const ProductDetailView: React.FC<
             >
               {category.name}
             </a>
-            <span aria-hidden="true">/</span>
+            <span aria-hidden="true">›</span>
           </>
         )}
         <span className="text-[#3A1626] font-medium">{product.name}</span>
@@ -865,13 +1476,19 @@ export const ProductDetailView: React.FC<
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
         <div className="lg:col-span-6 lg:sticky lg:top-24 space-y-4">
-          <div className="aspect-[4/5] max-w-[480px] mx-auto w-full arch-frame overflow-hidden border border-[#F5C3D3] bg-[#F5C3D3]">
+          <div className="relative aspect-[4/5] max-w-[480px] mx-auto w-full arch-frame overflow-hidden border border-[#F5C3D3] bg-[#F5C3D3]">
             <ProductImage
-              src={gallery[activeImgIdx] ?? product.image}
+              src={displayedImage}
               alt={product.name}
               titleFallback={product.name}
               loading="eager"
+              className={overallSoldOut ? 'opacity-60 grayscale-[20%]' : ''}
             />
+            {overallSoldOut && (
+              <span className="absolute top-4 left-4 px-3 py-1 rounded-full bg-[#3A1626] text-[#FFF6F9] text-xs font-medium">
+                Sold out
+              </span>
+            )}
           </div>
 
           {gallery.length > 1 && (
@@ -880,10 +1497,13 @@ export const ProductDetailView: React.FC<
                 <button
                   key={`${product.id}-thumb-${idx}`}
                   type="button"
-                  onClick={() => setActiveImgIdx(idx)}
+                  onClick={() => {
+                    setOverrideImageUrl(null);
+                    setActiveImgIdx(idx);
+                  }}
                   aria-label={`View image ${idx + 1} of ${product.name}`}
                   className={`w-20 aspect-[4/5] rounded-xl overflow-hidden border transition-colors cursor-pointer ${
-                    activeImgIdx === idx
+                    !overrideImageUrl && activeImgIdx === idx
                       ? 'border-[#D13069] ring-2 ring-[#D13069]'
                       : 'border-[#F5C3D3] opacity-80 hover:opacity-100'
                   }`}
@@ -902,17 +1522,32 @@ export const ProductDetailView: React.FC<
 
         <div className="lg:col-span-6 bg-[#FFF6F9] border border-[#F5C3D3] rounded-2xl p-6 sm:p-8 space-y-6">
           <div className="space-y-2">
-            <div className="flex items-center gap-2 text-xs text-[#7C5666]">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[#7C5666]">
               <span>{category?.name ?? 'Collection'}</span>
               <span aria-hidden="true">·</span>
-              <span>{product.statusNote}</span>
+              <span>{overallSoldOut ? 'Sold out' : product.statusNote}</span>
+              {displayRatingCount > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-medium text-[#D13069] tabular-nums">
+                    ★ {Number(displayRatingAvg).toFixed(1)} ({displayRatingCount})
+                  </span>
+                </>
+              )}
             </div>
             <h1 className="font-display text-3xl sm:text-4xl font-bold text-[#3A1626]">
               {product.name}
             </h1>
-            <p className="font-display text-2xl sm:text-3xl font-bold text-[#D13069] tabular-nums pt-1">
-              {formatNaira(product.priceNaira)}
-            </p>
+            <div className="flex flex-wrap items-baseline gap-3 pt-1">
+              <p className="font-display text-2xl sm:text-3xl font-bold text-[#D13069] tabular-nums">
+                {formatNaira(activeUnitPrice)}
+              </p>
+              {!overallSoldOut && activeStock > 0 && activeStock <= 3 && !missingOptionGroup && (
+                <span className="text-xs font-semibold text-[#9C1F4C]">
+                  Only {activeStock} left
+                </span>
+              )}
+            </div>
           </div>
 
           <p className="text-base text-[#3A1626] leading-relaxed">
@@ -925,59 +1560,105 @@ export const ProductDetailView: React.FC<
             </p>
           )}
 
-          {product.variants && product.variants.length > 0 && (
-            <div className="space-y-2.5">
-              <span className="block text-sm font-medium text-[#3A1626]">
-                {product.variantLabel ?? 'Option'}:{' '}
-                <span className="text-[#D13069]">
-                  {product.variants.includes(selectedVariant)
-                    ? selectedVariant
-                    : product.variants[0]}
-                </span>
-              </span>
-              <div className="flex flex-wrap gap-2">
-                {product.variants.map((variant) => {
-                  const isSelected =
-                    (product.variants?.includes(selectedVariant)
-                      ? selectedVariant
-                      : product.variants?.[0]) === variant;
-                  return (
-                    <button
-                      key={variant}
-                      type="button"
-                      onClick={() => setSelectedVariant(variant)}
-                      className={`px-4 py-2 min-h-[40px] rounded-full text-sm font-medium transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#D13069] text-white'
-                          : 'bg-[#FCE7EE] border border-[#F5C3D3] text-[#3A1626] hover:border-[#D13069]'
-                      }`}
-                    >
-                      {variant}
-                    </button>
-                  );
-                })}
-              </div>
+          {/* Structured Multi-Group Options (10.3) */}
+          {hasStructuredOptions ? (
+            <div className="space-y-4">
+              {product.options!.map((group) => (
+                <div key={group.name} className="space-y-2">
+                  <span className="block text-sm font-medium text-[#3A1626]">
+                    {group.name}:{' '}
+                    <span className="text-[#D13069]">
+                      {selectedOptions[group.name] || `Choose ${group.name.toLowerCase()}`}
+                    </span>
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {group.values.map((val) => {
+                      const available = isStructuredValueAvailable(group.name, val);
+                      const isSelected = selectedOptions[group.name] === val;
+                      return (
+                        <button
+                          key={val}
+                          type="button"
+                          disabled={!available}
+                          onClick={() => handleSelectOption(group.name, val)}
+                          className={`px-4 py-2 min-h-[40px] rounded-full text-sm font-medium transition-colors ${
+                            !available
+                              ? 'bg-[#FCE7EE]/40 border border-[#F5C3D3] text-[#7C5666] line-through opacity-50 cursor-not-allowed'
+                              : isSelected
+                                ? 'bg-[#D13069] text-white cursor-pointer'
+                                : 'bg-[#FCE7EE] border border-[#F5C3D3] text-[#3A1626] hover:border-[#D13069] cursor-pointer'
+                          }`}
+                        >
+                          {val}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
+          ) : (
+            product.variants &&
+            product.variants.length > 0 && (
+              <div className="space-y-2.5">
+                <span className="block text-sm font-medium text-[#3A1626]">
+                  {product.variantLabel ?? 'Option'}:{' '}
+                  <span className="text-[#D13069]">
+                    {product.variants.includes(selectedVariant)
+                      ? selectedVariant
+                      : product.variants[0]}
+                  </span>
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {product.variants.map((variant) => {
+                    const available = isLegacyVariantAvailable(variant);
+                    const isSelected =
+                      (product.variants?.includes(selectedVariant)
+                        ? selectedVariant
+                        : product.variants?.[0]) === variant;
+                    return (
+                      <button
+                        key={variant}
+                        type="button"
+                        disabled={!available}
+                        onClick={() => setSelectedVariant(variant)}
+                        className={`px-4 py-2 min-h-[40px] rounded-full text-sm font-medium transition-colors ${
+                          !available
+                            ? 'bg-[#FCE7EE]/40 border border-[#F5C3D3] text-[#7C5666] line-through opacity-50 cursor-not-allowed'
+                            : isSelected
+                              ? 'bg-[#D13069] text-white cursor-pointer'
+                              : 'bg-[#FCE7EE] border border-[#F5C3D3] text-[#3A1626] hover:border-[#D13069] cursor-pointer'
+                        }`}
+                      >
+                        {variant}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )
           )}
 
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <div className="inline-flex items-center border border-[#F5C3D3] rounded-full bg-[#FCE7EE] px-1">
               <button
                 type="button"
+                disabled={overallSoldOut || quantity <= 1}
                 onClick={() => setQuantity((q) => Math.max(1, q - 1))}
                 aria-label="Decrease quantity"
-                className="w-11 h-11 flex items-center justify-center text-[#3A1626] hover:text-[#D13069] cursor-pointer"
+                className="w-11 h-11 flex items-center justify-center text-[#3A1626] hover:text-[#D13069] cursor-pointer disabled:opacity-40"
               >
                 <Minus className="w-4 h-4" />
               </button>
               <span className="w-8 text-center text-sm font-medium tabular-nums text-[#3A1626]">
-                {quantity}
+                {Math.min(quantity, maxSelectableQty)}
               </span>
               <button
                 type="button"
-                onClick={() => setQuantity((q) => Math.min(20, q + 1))}
+                disabled={overallSoldOut || quantity >= maxSelectableQty}
+                onClick={() => setQuantity((q) => Math.min(maxSelectableQty, q + 1))}
                 aria-label="Increase quantity"
-                className="w-11 h-11 flex items-center justify-center text-[#3A1626] hover:text-[#D13069] cursor-pointer"
+                className="w-11 h-11 flex items-center justify-center text-[#3A1626] hover:text-[#D13069] cursor-pointer disabled:opacity-40"
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -985,14 +1666,21 @@ export const ProductDetailView: React.FC<
 
             <button
               type="button"
+              disabled={overallSoldOut || Boolean(missingOptionGroup) || variantUnavailable}
               onClick={handleAdd}
-              className={`flex-1 min-w-[190px] inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[48px] rounded-full font-medium text-base transition-colors active:scale-[0.98] cursor-pointer ${
-                addedFeedback
-                  ? 'bg-[#9C1F4C] text-white'
-                  : 'bg-[#D13069] hover:bg-[#9C1F4C] text-white'
+              className={`flex-1 min-w-[190px] inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[48px] rounded-full font-medium text-base transition-colors ${
+                overallSoldOut || variantUnavailable || missingOptionGroup
+                  ? 'bg-[#F5C3D3] text-[#7C5666] cursor-not-allowed'
+                  : addedFeedback
+                    ? 'bg-[#9C1F4C] text-white active:scale-[0.98] cursor-pointer'
+                    : 'bg-[#D13069] hover:bg-[#9C1F4C] text-white active:scale-[0.98] cursor-pointer'
               }`}
             >
-              {addedFeedback ? (
+              {overallSoldOut || variantUnavailable ? (
+                <span>Sold out</span>
+              ) : missingOptionGroup ? (
+                <span>Choose a {missingOptionGroup.name.toLowerCase()}</span>
+              ) : addedFeedback ? (
                 <>
                   <Check className="w-4 h-4" aria-hidden="true" />
                   <span>Added</span>
@@ -1001,7 +1689,8 @@ export const ProductDetailView: React.FC<
                 <>
                   <ShoppingBag className="w-4 h-4" aria-hidden="true" />
                   <span>
-                    Add to cart · {formatNaira(product.priceNaira * quantity)}
+                    Add to cart ·{' '}
+                    {formatNaira(activeUnitPrice * Math.min(quantity, maxSelectableQty))}
                   </span>
                 </>
               )}
@@ -1035,14 +1724,21 @@ export const ProductDetailView: React.FC<
         </div>
       </div>
 
-      {/* Product Reviews */}
+      {/* Product Reviews (10.7) */}
       <section className="border-t border-[#F5C3D3] pt-12 space-y-6">
         <div className="space-y-1">
-          <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#3A1626]">
-            Customer reviews ({reviews.length})
-          </h2>
+          <div className="flex flex-wrap items-baseline gap-3">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#3A1626]">
+              Customer reviews ({reviews.length})
+            </h2>
+            {displayRatingCount > 0 && (
+              <span className="text-sm font-semibold text-[#D13069] tabular-nums">
+                ★ {Number(displayRatingAvg).toFixed(1)} average
+              </span>
+            )}
+          </div>
           <p className="text-sm text-[#7C5666]">
-            Verified feedback reviewed by our Abeokuta studio before publishing.
+            Verified reviews from customers whose orders have been delivered.
           </p>
         </div>
 
@@ -1050,23 +1746,45 @@ export const ProductDetailView: React.FC<
           <div className="lg:col-span-7 space-y-3">
             {reviews.length === 0 ? (
               <p className="text-sm text-[#7C5666] bg-[#FFF6F9] border border-[#F5C3D3] rounded-2xl p-5">
-                No published reviews for this piece yet. Be the first to share your experience.
+                No published reviews for this piece yet. Be the first verified buyer to share your thoughts.
               </p>
             ) : (
               reviews.map((rev) => (
                 <div
                   key={rev.id}
-                  className="bg-[#FFF6F9] border border-[#F5C3D3] rounded-2xl p-5 space-y-2"
+                  className="bg-[#FFF6F9] border border-[#F5C3D3] rounded-2xl p-5 space-y-2.5"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-sm text-[#3A1626]">
-                      {rev.authorName}
-                    </span>
+                    <div>
+                      <span className="font-medium text-sm text-[#3A1626]">
+                        {formatReviewerDisplayName(rev.authorName)}
+                      </span>
+                      <span className="text-xs text-[#7C5666] ml-2">
+                        {new Date(rev.createdAt).toLocaleDateString('en-NG', {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
+                        })}
+                      </span>
+                    </div>
                     <span className="text-xs font-semibold text-[#D13069]">
                       {'★'.repeat(rev.rating)}
+                      {'☆'.repeat(Math.max(0, 5 - rev.rating))}
                     </span>
                   </div>
-                  <p className="text-sm text-[#3A1626]">{rev.text}</p>
+                  {rev.text && <p className="text-sm text-[#3A1626]">{rev.text}</p>}
+                  {rev.photos && rev.photos.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {rev.photos.slice(0, 2).map((src, idx) => (
+                        <img
+                          key={`${rev.id}-ph-${idx}`}
+                          src={src}
+                          alt={`Customer review photo ${idx + 1}`}
+                          className="w-20 h-20 object-cover rounded-xl border border-[#F5C3D3]"
+                        />
+                      ))}
+                    </div>
+                  )}
                   {rev.reply && (
                     <p className="text-xs text-[#9C1F4C] bg-[#FCE7EE] border border-[#F5C3D3] rounded-lg p-2.5">
                       <strong>Bamsthetics.ng reply:</strong> {rev.reply}
@@ -1084,9 +1802,12 @@ export const ProductDetailView: React.FC<
             <h3 className="font-display text-lg font-bold text-[#3A1626]">
               Write a review
             </h3>
+            <p className="text-xs text-[#7C5666]">
+              Available once your order status is Delivered.
+            </p>
             {revSubmitted && (
               <p className="text-xs font-medium text-[#9C1F4C] bg-[#FCE7EE] border border-[#F5C3D3] rounded-lg p-2.5">
-                Thank you! Your review is awaiting approval.
+                Thank you! Your review has been submitted and is awaiting studio approval.
               </p>
             )}
             {revError && (
@@ -1094,6 +1815,34 @@ export const ProductDetailView: React.FC<
                 {revError}
               </p>
             )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#3A1626] mb-1">
+                  Delivered order number
+                </label>
+                <input
+                  type="text"
+                  value={revOrderNumber}
+                  onChange={(e) => setRevOrderNumber(e.target.value)}
+                  placeholder="e.g. BAM-1024"
+                  className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm text-[#3A1626]"
+                />
+              </div>
+              {!user && (
+                <div>
+                  <label className="block text-xs font-medium text-[#3A1626] mb-1">
+                    Order email
+                  </label>
+                  <input
+                    type="email"
+                    value={revEmail}
+                    onChange={(e) => setRevEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm text-[#3A1626]"
+                  />
+                </div>
+              )}
+            </div>
             <div>
               <label className="block text-xs font-medium text-[#3A1626] mb-1">
                 Your name
@@ -1102,7 +1851,7 @@ export const ProductDetailView: React.FC<
                 type="text"
                 value={revAuthor}
                 onChange={(e) => setRevAuthor(e.target.value)}
-                placeholder="e.g. Toluwani A."
+                placeholder="e.g. Toluwani Adeyemi"
                 className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm text-[#3A1626]"
               />
             </div>
@@ -1124,15 +1873,59 @@ export const ProductDetailView: React.FC<
             </div>
             <div>
               <label className="block text-xs font-medium text-[#3A1626] mb-1">
-                Your review
+                Your review (up to 500 characters)
               </label>
               <textarea
                 rows={3}
+                maxLength={500}
                 value={revText}
                 onChange={(e) => setRevText(e.target.value)}
-                placeholder="Share quality, size, or gifting notes..."
+                placeholder="Share quality, colour, size, or gifting notes..."
                 className="w-full px-3 py-2 rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm text-[#3A1626]"
               />
+            </div>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-1.5 text-xs font-medium text-[#D13069] hover:underline cursor-pointer">
+                  <ImagePlus className="w-4 h-4" aria-hidden="true" />
+                  <span>
+                    {uploadingPhoto
+                      ? 'Uploading…'
+                      : `Add photos (${revPhotos.length}/2)`}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png"
+                    disabled={uploadingPhoto || revPhotos.length >= 2}
+                    onChange={handleUploadReviewPhoto}
+                    className="sr-only"
+                  />
+                </label>
+                <span className="text-[11px] text-[#7C5666]">JPG/PNG, max 5MB</span>
+              </div>
+              {revPhotos.length > 0 && (
+                <div className="flex gap-2">
+                  {revPhotos.map((src, idx) => (
+                    <div key={`${src}-${idx}`} className="relative">
+                      <img
+                        src={src}
+                        alt={`Upload ${idx + 1}`}
+                        className="w-14 h-14 object-cover rounded-lg border border-[#F5C3D3]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRevPhotos((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        aria-label="Remove uploaded photo"
+                        className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#3A1626] text-white text-[10px] flex items-center justify-center cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
             <button
               type="submit"
@@ -1189,127 +1982,386 @@ export const CategoryView: React.FC<
   SharedPageProps & { slug: string }
 > = ({ slug, onNavigate, onAddToCart }) => {
   const { categories, products } = useAuth();
-  const category = getCategoryBySlug(slug, categories);
-  const [sort, setSort] = useState<'featured' | 'newest' | 'price_asc' | 'price_desc'>(
-    'featured'
+  const [resolvedCategory, setResolvedCategory] = useState<Category | null>(
+    () => getCategoryBySlug(slug, categories) ?? null
   );
+  const [notFound, setNotFound] = useState(false);
+  const [sort, setSort] = useState<'newest' | 'bestsellers' | 'price_asc' | 'price_desc'>(
+    'newest'
+  );
+  const [minPrice, setMinPrice] = useState('');
+  const [maxPrice, setMaxPrice] = useState('');
   const [inStockOnly, setInStockOnly] = useState(false);
-  const [serverItems, setServerItems] = useState<Product[] | null>(null);
+  const [page, setPage] = useState(1);
+  const [serverItems, setServerItems] = useState<Product[]>([]);
+  const [totalItems, setTotalItems] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    setPage(1);
+    setNotFound(false);
+    setServerItems([]);
+  }, [slug]);
 
   useEffect(() => {
     let active = true;
+    setLoading(true);
     const params = new URLSearchParams({
       sort,
       inStock: inStockOnly ? 'true' : 'false',
+      page: String(page),
+      limit: '12',
     });
-    apiFetch<{ products: Product[] }>(
-      `/categories/${encodeURIComponent(slug)}/products?${params.toString()}`
-    ).then((res) => {
-      if (active && res.ok && res.data?.products) {
-        setServerItems(res.data.products);
+    if (minPrice.trim()) params.set('minPrice', minPrice.trim());
+    if (maxPrice.trim()) params.set('maxPrice', maxPrice.trim());
+
+    apiFetch<{
+      redirectToSlug?: string;
+      category: Category;
+      products: Product[];
+      total: number;
+      hasMore: boolean;
+    }>(`/categories/${encodeURIComponent(slug)}/products?${params.toString()}`).then(
+      (res) => {
+        if (!active) return;
+        setLoading(false);
+        if (!res.ok || !res.data?.category) {
+          if (res.status === 404) {
+            setNotFound(true);
+          }
+          return;
+        }
+        if (res.data.redirectToSlug && res.data.redirectToSlug !== slug) {
+          onNavigate(`#/category/${res.data.redirectToSlug}`);
+          return;
+        }
+        setResolvedCategory(res.data.category);
+        setTotalItems(res.data.total ?? res.data.products.length);
+        setHasMore(Boolean(res.data.hasMore));
+        setServerItems((prev) =>
+          page === 1
+            ? res.data!.products
+            : [
+                ...prev,
+                ...res.data!.products.filter((np) => !prev.some((ep) => ep.id === np.id)),
+              ]
+        );
       }
-    });
+    );
     return () => {
       active = false;
     };
-  }, [slug, sort, inStockOnly]);
+  }, [slug, sort, minPrice, maxPrice, inStockOnly, page, onNavigate]);
 
-  if (!category) {
+  const category = resolvedCategory ?? getCategoryBySlug(slug, categories) ?? null;
+
+  // Dynamic category page title & meta tags (9.5)
+  useEffect(() => {
+    if (!category || notFound) return;
+    const prevTitle = document.title;
+    const nextTitle = `${category.name} | Bamsthetics.ng`;
+    document.title = nextTitle;
+
+    const descText =
+      category.description ||
+      `Shop ${category.name} from Bamsthetics.ng in Abeokuta, Ogun State.`;
+    const metaDesc = document.querySelector<HTMLMetaElement>('meta[name="description"]');
+    const ogTitle = document.querySelector<HTMLMetaElement>('meta[property="og:title"]');
+    const ogDesc = document.querySelector<HTMLMetaElement>('meta[property="og:description"]');
+    const prevDesc = metaDesc?.content;
+    const prevOgTitle = ogTitle?.content;
+    const prevOgDesc = ogDesc?.content;
+
+    if (metaDesc) metaDesc.content = descText;
+    if (ogTitle) ogTitle.content = nextTitle;
+    if (ogDesc) ogDesc.content = descText;
+
+    return () => {
+      document.title = prevTitle;
+      if (metaDesc && typeof prevDesc === 'string') metaDesc.content = prevDesc;
+      if (ogTitle && typeof prevOgTitle === 'string') ogTitle.content = prevOgTitle;
+      if (ogDesc && typeof prevOgDesc === 'string') ogDesc.content = prevOgDesc;
+    };
+  }, [category, notFound]);
+
+  if (notFound || (!category && !loading)) {
     return <NotFoundView onNavigate={onNavigate} />;
   }
 
-  const items =
-    serverItems ?? products.filter((p) => p.categorySlug === category.slug);
+  const fallbackItems = category
+    ? products.filter(
+        (p) =>
+          p.categorySlug === category.slug ||
+          Boolean(p.categories?.includes(category.slug))
+      )
+    : [];
+  const items = serverItems.length > 0 || !loading ? serverItems : fallbackItems;
+  const displayCount = loading && serverItems.length === 0 ? fallbackItems.length : totalItems;
+
+  const otherCategories = categories.filter(
+    (c) =>
+      c.visible !== false &&
+      c.slug !== category?.slug &&
+      ((c.productCount ?? 0) > 0 || Boolean(c.showWhenEmpty))
+  );
+
+  const hasFilters = Boolean(minPrice.trim() || maxPrice.trim() || inStockOnly);
 
   return (
     <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-12 lg:py-16 space-y-10">
-      <div className="space-y-4">
-        <a
-          href="#/"
-          onClick={(e) => {
-            e.preventDefault();
-            onNavigate('#/');
-          }}
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-[#7C5666] hover:text-[#D13069] hover:underline"
+      <div className="space-y-5">
+        <nav
+          aria-label="Breadcrumb"
+          className="flex flex-wrap items-center gap-2 text-sm text-[#7C5666]"
         >
-          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          <span>Back to full shop</span>
-        </a>
+          <a
+            href="#/"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate('#/');
+            }}
+            className="hover:text-[#D13069] hover:underline"
+          >
+            Home
+          </a>
+          <span aria-hidden="true">›</span>
+          <a
+            href="#/shop"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate('#/shop');
+            }}
+            className="hover:text-[#D13069] hover:underline"
+          >
+            Shop
+          </a>
+          <span aria-hidden="true">›</span>
+          <span className="text-[#3A1626] font-medium">{category?.name || slug}</span>
+        </nav>
 
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#F5C3D3] pb-6">
-          <div className="space-y-2">
-            <p className="text-xs text-[#7C5666]">
-              Category · {items.length} item{items.length === 1 ? '' : 's'}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center border-b border-[#F5C3D3] pb-8">
+          <div className={category?.image ? 'lg:col-span-8 space-y-3' : 'lg:col-span-12 space-y-3'}>
+            <p className="text-xs text-[#7C5666] tabular-nums">
+              {displayCount} {displayCount === 1 ? 'item' : 'items'}
             </p>
-            <h1 className="font-display text-3xl sm:text-5xl font-bold text-[#3A1626]">
-              {category.name}
+            <h1 className="font-display text-3xl sm:text-5xl font-bold text-[#D13069]">
+              {category?.name}
             </h1>
-            <p className="text-base text-[#7C5666] max-w-[58ch]">
-              {category.description}
-            </p>
+            {category?.description && (
+              <p className="text-base text-[#7C5666] max-w-[58ch] leading-relaxed">
+                {category.description}
+              </p>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="inline-flex items-center gap-2 text-xs text-[#3A1626] cursor-pointer">
+          {category?.image && (
+            <div className="hidden lg:flex lg:col-span-4 justify-end">
+              <div className="w-48 aspect-[4/5] arch-frame overflow-hidden border border-[#F5C3D3] bg-[#F5C3D3]">
+                <ProductImage
+                  src={category.image}
+                  alt={category.name}
+                  titleFallback={category.name}
+                  loading="eager"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Sort & Filter Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <input
+              type="number"
+              min={0}
+              value={minPrice}
+              onChange={(e) => {
+                setMinPrice(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Min ₦"
+              aria-label="Minimum price"
+              className="w-24 px-3 py-2 min-h-[42px] rounded-xl bg-[#FFF6F9] border-[1.5px] border-[#F5C3D3] text-sm text-[#3A1626] focus:border-[#D13069] focus:outline-none"
+            />
+            <input
+              type="number"
+              min={0}
+              value={maxPrice}
+              onChange={(e) => {
+                setMaxPrice(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Max ₦"
+              aria-label="Maximum price"
+              className="w-24 px-3 py-2 min-h-[42px] rounded-xl bg-[#FFF6F9] border-[1.5px] border-[#F5C3D3] text-sm text-[#3A1626] focus:border-[#D13069] focus:outline-none"
+            />
+            <label className="inline-flex items-center gap-2 px-3 py-2 min-h-[42px] rounded-xl bg-[#FFF6F9] border-[1.5px] border-[#F5C3D3] text-xs font-medium text-[#3A1626] cursor-pointer">
               <input
                 type="checkbox"
                 checked={inStockOnly}
-                onChange={(e) => setInStockOnly(e.target.checked)}
+                onChange={(e) => {
+                  setInStockOnly(e.target.checked);
+                  setPage(1);
+                }}
                 className="accent-[#D13069]"
               />
               <span>In stock only</span>
             </label>
-            <select
-              value={sort}
-              onChange={(e) =>
-                setSort(
-                  e.target.value as 'featured' | 'newest' | 'price_asc' | 'price_desc'
-                )
-              }
-              aria-label="Sort category products"
-              className="px-3.5 py-2 min-h-[48px] rounded-xl bg-[#FFF6F9] border-[1.5px] border-[#F5C3D3] text-sm text-[#3A1626] focus:border-[#D13069] focus:outline-none"
-            >
-              <option value="featured">Featured</option>
-              <option value="newest">Newest</option>
-              <option value="price_asc">Price: Low to High</option>
-              <option value="price_desc">Price: High to Low</option>
-            </select>
           </div>
+
+          <select
+            value={sort}
+            onChange={(e) => {
+              setSort(
+                e.target.value as 'newest' | 'bestsellers' | 'price_asc' | 'price_desc'
+              );
+              setPage(1);
+            }}
+            aria-label="Sort category products"
+            className="px-3.5 py-2 min-h-[42px] rounded-xl bg-[#FFF6F9] border-[1.5px] border-[#F5C3D3] text-sm text-[#3A1626] focus:border-[#D13069] focus:outline-none"
+          >
+            <option value="newest">Newest</option>
+            <option value="price_asc">Price: Low to High</option>
+            <option value="price_desc">Price: High to Low</option>
+            <option value="bestsellers">Bestsellers</option>
+          </select>
         </div>
 
-        {/* Pill Category Chips */}
-        <div className="flex flex-wrap gap-2 pt-1">
-          {categories
-            .filter((c) => (c.productCount ?? 1) > 0)
-            .map((cat) => (
+        {/* Active removable filter chips */}
+        {hasFilters && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {minPrice.trim() && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMinPrice('');
+                  setPage(1);
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#FFF6F9] border border-[#F5C3D3] text-[#3A1626] cursor-pointer"
+              >
+                <span>Min: ₦{Number(minPrice).toLocaleString('en-NG')}</span>
+                <X className="w-3 h-3" />
+              </button>
+            )}
+            {maxPrice.trim() && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMaxPrice('');
+                  setPage(1);
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#FFF6F9] border border-[#F5C3D3] text-[#3A1626] cursor-pointer"
+              >
+                <span>Max: ₦{Number(maxPrice).toLocaleString('en-NG')}</span>
+                <X className="w-3 h-3" />
+              </button>
+            )}
+            {inStockOnly && (
+              <button
+                type="button"
+                onClick={() => {
+                  setInStockOnly(false);
+                  setPage(1);
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#FFF6F9] border border-[#F5C3D3] text-[#3A1626] cursor-pointer"
+              >
+                <span>In stock only</span>
+                <X className="w-3 h-3" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setMinPrice('');
+                setMaxPrice('');
+                setInStockOnly(false);
+                setPage(1);
+              }}
+              className="text-[#D13069] font-medium hover:underline px-2 py-1 cursor-pointer"
+            >
+              Clear all
+            </button>
+          </div>
+        )}
+      </div>
+
+      {items.length === 0 && !loading ? (
+        <div className="bg-[#FFF6F9] border border-[#F5C3D3] rounded-2xl p-10 text-center space-y-4">
+          <p className="font-display text-2xl font-semibold text-[#3A1626]">
+            {hasFilters
+              ? 'No items match those filters.'
+              : 'Nothing here yet. New pieces are on their way.'}
+          </p>
+          <button
+            type="button"
+            onClick={() =>
+              hasFilters
+                ? (setMinPrice(''), setMaxPrice(''), setInStockOnly(false), setPage(1))
+                : onNavigate('#/shop')
+            }
+            className="inline-flex items-center gap-2 px-6 py-3 min-h-[44px] rounded-full bg-[#D13069] hover:bg-[#9C1F4C] text-white text-sm font-medium cursor-pointer"
+          >
+            <span>{hasFilters ? 'Clear filters' : 'Back to shop'}</span>
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 lg:gap-6">
+            {items.map((product) => (
+              <ProductCard
+                key={product.id}
+                product={product}
+                onOpenProduct={(id) => onNavigate(`#/product/${id}`)}
+                onQuickAdd={(p) =>
+                  onAddToCart(p, p.variants?.[0] ?? 'Standard', 1)
+                }
+              />
+            ))}
+          </div>
+
+          {hasMore && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => setPage((p) => p + 1)}
+                className="px-7 py-3 min-h-[46px] rounded-full border-[1.5px] border-[#D13069] bg-[#FFF6F9] hover:bg-[#F5C3D3] text-[#D13069] text-sm font-medium cursor-pointer disabled:opacity-60"
+              >
+                {loading ? 'Loading…' : 'Load more'}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Shop other categories */}
+      {otherCategories.length > 0 && (
+        <section className="border-t border-[#F5C3D3] pt-8 space-y-3">
+          <h2 className="font-display text-xl font-bold text-[#3A1626]">
+            Shop other categories
+          </h2>
+          <div className="flex flex-wrap gap-2">
+            {otherCategories.map((cat) => (
               <button
                 key={cat.slug}
                 type="button"
                 onClick={() => onNavigate(`#/category/${cat.slug}`)}
-                className={`px-4 py-2 min-h-[40px] rounded-full text-sm font-medium transition-colors cursor-pointer ${
-                  cat.slug === category.slug
-                    ? 'bg-[#D13069] text-white'
-                    : 'bg-[#FFF6F9] border border-[#F5C3D3] text-[#3A1626] hover:border-[#D13069] hover:text-[#D13069]'
-                }`}
+                className="px-4 py-2 min-h-[40px] rounded-full bg-[#FFF6F9] border border-[#F5C3D3] text-sm font-medium text-[#3A1626] hover:border-[#D13069] hover:text-[#D13069] cursor-pointer"
               >
                 {cat.name}
               </button>
             ))}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 lg:gap-6">
-        {items.map((product) => (
-          <ProductCard
-            key={product.id}
-            product={product}
-            onOpenProduct={(id) => onNavigate(`#/product/${id}`)}
-            onQuickAdd={(p) =>
-              onAddToCart(p, p.variants?.[0] ?? 'Standard', 1)
-            }
-          />
-        ))}
-      </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('#/shop')}
+              className="px-4 py-2 min-h-[40px] rounded-full bg-[#FCE7EE] border border-[#F5C3D3] text-sm font-medium text-[#D13069] hover:border-[#D13069] cursor-pointer"
+            >
+              Everything
+            </button>
+          </div>
+        </section>
+      )}
     </div>
   );
 };

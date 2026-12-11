@@ -1,10 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Heart, Menu, ShoppingBag, User, X } from 'lucide-react';
+import { ChevronDown, Heart, Menu, Search, ShoppingBag, User, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { Category, Product, apiFetch, formatNaira, isProductSoldOut } from '../data/store';
 
 export type AppRoute =
-  | { page: 'home'; sort?: string }
-  | { page: 'product'; productId: string }
+  | {
+      page: 'home';
+      sort?: string;
+      query?: string;
+      minPrice?: string;
+      maxPrice?: string;
+      inStock?: boolean;
+      isShop?: boolean;
+    }
+  | { page: 'product'; productId: string; orderNumber?: string }
   | { page: 'category'; slug: string }
   | { page: 'about' }
   | { page: 'delivery' }
@@ -46,11 +55,25 @@ export const Header: React.FC<HeaderProps> = ({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [shopMenuOpen, setShopMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchInput, setSearchInput] = useState('');
+  const [mobileSearchInput, setMobileSearchInput] = useState('');
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchCategories, setSearchCategories] = useState<Category[]>([]);
+  const [searchProducts, setSearchProducts] = useState<Product[]>([]);
   const [scrolled, setScrolled] = useState(false);
   const [pulsing, setPulsing] = useState(false);
 
   const shopMenuRef = useRef<HTMLDivElement>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
+  const searchMenuRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const visibleCategories = categories.filter(
+    (c) =>
+      c.visible !== false &&
+      ((c.productCount ?? 0) > 0 || Boolean(c.showWhenEmpty))
+  );
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 4);
@@ -67,6 +90,41 @@ export const Header: React.FC<HeaderProps> = ({
   }, [cartPulseTick]);
 
   useEffect(() => {
+    if (searchOpen) {
+      window.setTimeout(() => searchInputRef.current?.focus(), 40);
+    }
+  }, [searchOpen]);
+
+  useEffect(() => {
+    const q = searchInput.trim();
+    if (!searchOpen || !q) {
+      setSearchCategories([]);
+      setSearchProducts([]);
+      setSearchLoading(false);
+      return;
+    }
+    let active = true;
+    setSearchLoading(true);
+    const timer = window.setTimeout(async () => {
+      const res = await apiFetch<{
+        categories: Category[];
+        products: Product[];
+      }>(`/products/search?q=${encodeURIComponent(q)}&limit=6`);
+      if (!active) return;
+      setSearchLoading(false);
+      if (res.ok && res.data) {
+        setSearchCategories(res.data.categories || []);
+        setSearchProducts(res.data.products || []);
+      }
+    }, 180);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [searchInput, searchOpen]);
+
+  useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (shopMenuRef.current && !shopMenuRef.current.contains(e.target as Node)) {
         setShopMenuOpen(false);
@@ -77,11 +135,18 @@ export const Header: React.FC<HeaderProps> = ({
       ) {
         setAccountMenuOpen(false);
       }
+      if (
+        searchMenuRef.current &&
+        !searchMenuRef.current.contains(e.target as Node)
+      ) {
+        setSearchOpen(false);
+      }
     };
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setShopMenuOpen(false);
         setAccountMenuOpen(false);
+        setSearchOpen(false);
         setMobileMenuOpen(false);
       }
     };
@@ -97,7 +162,20 @@ export const Header: React.FC<HeaderProps> = ({
     setMobileMenuOpen(false);
     setShopMenuOpen(false);
     setAccountMenuOpen(false);
+    setSearchOpen(false);
     onNavigate(hash);
+  };
+
+  const handleSearchSubmit = (e: React.FormEvent, value: string) => {
+    e.preventDefault();
+    const q = value.trim();
+    setSearchOpen(false);
+    setMobileMenuOpen(false);
+    if (!q) {
+      onNavigate('#/shop');
+      return;
+    }
+    onNavigate(`#/shop?q=${encodeURIComponent(q)}`);
   };
 
   const handleLoginClick = () => {
@@ -195,6 +273,26 @@ export const Header: React.FC<HeaderProps> = ({
                 aria-label="Shop categories"
                 className="absolute left-0 mt-3 w-56 rounded-2xl bg-[#FFF6F9] border border-[#F5C3D3] py-2 z-40"
               >
+                {visibleCategories.map((cat) => (
+                  <a
+                    key={cat.slug}
+                    href={`#/category/${cat.slug}`}
+                    role="menuitem"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      handleNavClick(`#/category/${cat.slug}`);
+                    }}
+                    className="flex items-center justify-between px-4 py-2 text-sm text-[#3A1626] hover:bg-[#FCE7EE] hover:text-[#D13069]"
+                  >
+                    <span>{cat.name}</span>
+                    {typeof cat.productCount === 'number' && (
+                      <span className="text-xs text-[#7C5666] tabular-nums">
+                        {cat.productCount}
+                      </span>
+                    )}
+                  </a>
+                ))}
+                <div className="my-1 border-t border-[#F5C3D3]/70" />
                 <a
                   href="#/shop"
                   role="menuitem"
@@ -206,28 +304,6 @@ export const Header: React.FC<HeaderProps> = ({
                 >
                   Everything
                 </a>
-                <div className="my-1 border-t border-[#F5C3D3]/70" />
-                {categories
-                  .filter((c) => (c.productCount ?? 1) > 0)
-                  .map((cat) => (
-                    <a
-                      key={cat.slug}
-                      href={`#/category/${cat.slug}`}
-                      role="menuitem"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        handleNavClick(`#/category/${cat.slug}`);
-                      }}
-                      className="flex items-center justify-between px-4 py-2 text-sm text-[#3A1626] hover:bg-[#FCE7EE] hover:text-[#D13069]"
-                    >
-                      <span>{cat.name}</span>
-                      {typeof cat.productCount === 'number' && (
-                        <span className="text-xs text-[#7C5666] tabular-nums">
-                          {cat.productCount}
-                        </span>
-                      )}
-                    </a>
-                  ))}
               </div>
             )}
           </div>
@@ -264,8 +340,118 @@ export const Header: React.FC<HeaderProps> = ({
           </a>
         </nav>
 
-        {/* Zone 3: Wishlist, Login/Account Menu, Cart Button, Mobile Menu Button */}
+        {/* Zone 3: Search, Wishlist, Login/Account Menu, Cart Button, Mobile Menu Button */}
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          {/* Header Live Search */}
+          <div ref={searchMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setSearchOpen((prev) => !prev)}
+              aria-expanded={searchOpen}
+              aria-label="Search store"
+              className="inline-flex items-center justify-center w-10 h-10 rounded-full text-[#3A1626] hover:text-[#D13069] hover:bg-[#FFF6F9] transition-colors cursor-pointer"
+            >
+              <Search className="w-4 h-4" aria-hidden="true" />
+            </button>
+
+            {searchOpen && (
+              <div className="fixed sm:absolute left-4 right-4 sm:left-auto sm:right-0 top-[68px] sm:top-auto sm:mt-2 sm:w-96 rounded-2xl bg-[#FFF6F9] border border-[#F5C3D3] p-3 z-50 space-y-3">
+                <form
+                  onSubmit={(e) => handleSearchSubmit(e, searchInput)}
+                  className="flex items-center gap-2"
+                >
+                  <div className="relative flex-1">
+                    <Search
+                      className="w-4 h-4 text-[#7C5666] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      ref={searchInputRef}
+                      type="search"
+                      value={searchInput}
+                      onChange={(e) => setSearchInput(e.target.value)}
+                      placeholder="Search bags, tumblers, books..."
+                      aria-label="Search products and categories"
+                      className="w-full pl-9 pr-3 py-2 min-h-[40px] rounded-xl bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm text-[#3A1626] focus:border-[#D13069] focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 min-h-[40px] rounded-full bg-[#D13069] hover:bg-[#9C1F4C] text-white text-xs font-medium cursor-pointer shrink-0"
+                  >
+                    Search
+                  </button>
+                </form>
+
+                {searchInput.trim() && (
+                  <div className="max-h-80 overflow-y-auto space-y-3 border-t border-[#F5C3D3] pt-2.5">
+                    {searchLoading ? (
+                      <p className="text-xs text-[#7C5666] px-1">Searching…</p>
+                    ) : searchCategories.length === 0 && searchProducts.length === 0 ? (
+                      <p className="text-xs text-[#7C5666] px-1">
+                        No matches for &ldquo;{searchInput.trim()}&rdquo;. Press Enter to view shop filters.
+                      </p>
+                    ) : (
+                      <>
+                        {searchCategories.length > 0 && (
+                          <div className="space-y-1">
+                            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#7C5666] px-1">
+                              Categories
+                            </p>
+                            {searchCategories.map((cat) => (
+                              <button
+                                key={cat.slug}
+                                type="button"
+                                onClick={() => handleNavClick(`#/category/${cat.slug}`)}
+                                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left text-sm text-[#3A1626] hover:bg-[#FCE7EE] hover:text-[#D13069] cursor-pointer"
+                              >
+                                <span className="font-medium">{cat.name}</span>
+                                <span className="text-xs text-[#7C5666]">
+                                  {cat.productCount ?? 0} items
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {searchProducts.length > 0 && (
+                          <div className="space-y-1">
+                            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#7C5666] px-1">
+                              Products
+                            </p>
+                            {searchProducts.map((prod) => (
+                              <button
+                                key={prod.id}
+                                type="button"
+                                onClick={() => handleNavClick(`#/product/${prod.id}`)}
+                                className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left hover:bg-[#FCE7EE] cursor-pointer"
+                              >
+                                <img
+                                  src={prod.image}
+                                  alt={prod.name}
+                                  className="w-9 h-10 rounded-md object-cover border border-[#F5C3D3] shrink-0"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-sm font-medium text-[#3A1626] truncate">
+                                    {prod.name}
+                                  </p>
+                                  <p className="text-xs text-[#D13069] font-semibold tabular-nums">
+                                    {formatNaira(prod.priceNaira)}
+                                    {isProductSoldOut(prod) ? ' · Sold out' : ''}
+                                  </p>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           <a
             href="#/wishlist"
             onClick={(e) => {
@@ -383,32 +569,50 @@ export const Header: React.FC<HeaderProps> = ({
           aria-label="Mobile navigation"
           className="lg:hidden border-t border-[#F5C3D3] bg-[#FFF6F9] px-4 py-4 flex flex-col gap-1 max-h-[80vh] overflow-y-auto"
         >
-          <a
-            href="#/shop"
-            onClick={(e) => {
-              e.preventDefault();
-              handleNavClick('#/shop');
-            }}
-            className="px-3 py-2.5 rounded-xl text-sm font-medium text-[#D13069] hover:bg-[#FCE7EE]"
+          <form
+            onSubmit={(e) => handleSearchSubmit(e, mobileSearchInput)}
+            className="flex gap-2 pb-2"
           >
-            Shop Everything
-          </a>
-          <div className="pl-3 flex flex-wrap gap-1.5 pb-2">
-            {categories
-              .filter((c) => (c.productCount ?? 1) > 0)
-              .map((cat) => (
-                <a
-                  key={cat.slug}
-                  href={`#/category/${cat.slug}`}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    handleNavClick(`#/category/${cat.slug}`);
-                  }}
-                  className="px-3 py-1.5 rounded-full border border-[#F5C3D3] bg-[#FCE7EE]/60 text-xs font-medium text-[#3A1626]"
-                >
-                  {cat.name}
-                </a>
-              ))}
+            <input
+              type="search"
+              value={mobileSearchInput}
+              onChange={(e) => setMobileSearchInput(e.target.value)}
+              placeholder="Search products..."
+              aria-label="Search store"
+              className="flex-1 px-3 py-2 min-h-[40px] rounded-xl bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm text-[#3A1626] focus:border-[#D13069] focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="px-4 py-2 min-h-[40px] rounded-full bg-[#D13069] text-white text-xs font-medium cursor-pointer"
+            >
+              Go
+            </button>
+          </form>
+
+          <div className="pl-1 flex flex-wrap gap-1.5 pb-2">
+            {visibleCategories.map((cat) => (
+              <a
+                key={cat.slug}
+                href={`#/category/${cat.slug}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleNavClick(`#/category/${cat.slug}`);
+                }}
+                className="px-3 py-1.5 rounded-full border border-[#F5C3D3] bg-[#FCE7EE]/60 text-xs font-medium text-[#3A1626]"
+              >
+                {cat.name}
+              </a>
+            ))}
+            <a
+              href="#/shop"
+              onClick={(e) => {
+                e.preventDefault();
+                handleNavClick('#/shop');
+              }}
+              className="px-3 py-1.5 rounded-full border border-[#D13069] bg-[#D13069] text-xs font-medium text-white"
+            >
+              Everything
+            </a>
           </div>
 
           <a
@@ -495,3 +699,4 @@ export const Header: React.FC<HeaderProps> = ({
     </header>
   );
 };
+

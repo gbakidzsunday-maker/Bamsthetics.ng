@@ -75,7 +75,21 @@ interface CategoryRecord {
   description: string;
   image: string;
   visible: boolean;
+  showWhenEmpty?: boolean;
   sortOrder: number;
+}
+
+interface ProductOptionGroup {
+  name: string;
+  values: string[];
+}
+
+interface ProductOptionVariant {
+  id: string;
+  options: Record<string, string>;
+  priceNaira?: number;
+  stock: number;
+  image?: string;
 }
 
 interface ProductRecord {
@@ -92,6 +106,10 @@ interface ProductRecord {
   variants?: string[];
   variantStock?: Record<string, number>;
   variantLabel?: string;
+  options?: ProductOptionGroup[];
+  optionVariants?: ProductOptionVariant[];
+  stock?: number;
+  soldOut?: boolean;
   statusNote: string;
   dimensions?: string;
   featured?: boolean;
@@ -212,9 +230,15 @@ interface AdminUserRecord {
 
 interface DiscountCodeRecord {
   code: string;
-  type: 'percent' | 'fixed';
+  type: 'percent' | 'fixed' | 'free_delivery';
   value: number;
+  freeDelivery?: boolean;
   minSubtotalNaira: number;
+  startsAt?: string;
+  endsAt?: string;
+  maxUses?: number;
+  oneUsePerCustomer?: boolean;
+  usedByEmails?: string[];
   label: string;
   active: boolean;
   usesCount: number;
@@ -226,8 +250,10 @@ interface ReviewRecord {
   productId: string;
   productName: string;
   authorName: string;
+  orderNumber?: string;
   rating: number;
   text: string;
+  photos?: string[];
   status: 'Pending' | 'Approved' | 'Hidden';
   reply?: string;
   createdAt: string;
@@ -236,7 +262,20 @@ interface ReviewRecord {
 interface NewsletterSubscriberRecord {
   id: string;
   email: string;
+  unsubscribeToken?: string;
+  unsubscribed?: boolean;
   createdAt: string;
+}
+
+interface StockHoldRecord {
+  reference: string;
+  items: Array<{
+    productId: string;
+    variant: string;
+    variantId?: string;
+    quantity: number;
+  }>;
+  expiresAt: number;
 }
 
 interface StoreSettingsRecord {
@@ -273,6 +312,7 @@ interface DatabaseSchema {
   users: UserRecord[];
   resetTokens: ResetTokenRecord[];
   categories: CategoryRecord[];
+  categoryRedirects: Record<string, string>;
   products: ProductRecord[];
   orders: OrderRecord[];
   transactions: TransactionRecord[];
@@ -281,6 +321,7 @@ interface DatabaseSchema {
   discountCodes: DiscountCodeRecord[];
   reviews: ReviewRecord[];
   newsletter: NewsletterSubscriberRecord[];
+  stockHolds: StockHoldRecord[];
   settings: StoreSettingsRecord;
   activityLog: ActivityLogRecord[];
   adminCredential?: {
@@ -677,10 +718,23 @@ const INITIAL_PRODUCTS: ProductRecord[] = [
 
 const INITIAL_DISCOUNT_CODES: DiscountCodeRecord[] = [
   {
+    code: 'WELCOME10',
+    type: 'percent',
+    value: 10,
+    minSubtotalNaira: 0,
+    oneUsePerCustomer: true,
+    usedByEmails: [],
+    label: '10% off first order',
+    active: true,
+    usesCount: 0,
+    createdAt: '2026-12-01T10:00:00.000Z',
+  },
+  {
     code: 'PRETTY10',
     type: 'percent',
     value: 10,
     minSubtotalNaira: 0,
+    usedByEmails: [],
     label: '10% off items',
     active: true,
     usesCount: 0,
@@ -691,6 +745,7 @@ const INITIAL_DISCOUNT_CODES: DiscountCodeRecord[] = [
     type: 'fixed',
     value: 500,
     minSubtotalNaira: 5000,
+    usedByEmails: [],
     label: '₦500 studio treat',
     active: true,
     usesCount: 0,
@@ -775,24 +830,70 @@ const INITIAL_SETTINGS: StoreSettingsRecord = {
   ],
 };
 
+function formatOptionLabelServer(options: Record<string, string>): string {
+  return Object.values(options).filter(Boolean).join(' · ') || 'Standard';
+}
+
+function computeTotalProductStock(p: ProductRecord): number {
+  if (p.optionVariants && p.optionVariants.length > 0) {
+    return p.optionVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock || 0)), 0);
+  }
+  if (p.variantStock && Object.keys(p.variantStock).length > 0) {
+    return Object.values(p.variantStock).reduce((sum, n) => sum + Math.max(0, Number(n || 0)), 0);
+  }
+  if (typeof p.stock === 'number') {
+    return Math.max(0, p.stock);
+  }
+  return p.inStock === false ? 0 : 12;
+}
+
 function ensureProductDefaults(p: ProductRecord): ProductRecord {
-  const variants = p.variants && p.variants.length > 0 ? p.variants : ['Standard'];
+  const variants =
+    p.optionVariants && p.optionVariants.length > 0
+      ? p.optionVariants.map((v) => formatOptionLabelServer(v.options))
+      : p.variants && p.variants.length > 0
+        ? p.variants
+        : ['Standard'];
+
   const variantStock: Record<string, number> = { ...(p.variantStock || {}) };
-  for (const v of variants) {
-    if (typeof variantStock[v] !== 'number') {
-      variantStock[v] = p.inStock ? 12 : 0;
+  if (p.optionVariants && p.optionVariants.length > 0) {
+    for (const ov of p.optionVariants) {
+      variantStock[formatOptionLabelServer(ov.options)] = Math.max(0, Number(ov.stock || 0));
+    }
+  } else {
+    for (const v of variants) {
+      if (typeof variantStock[v] !== 'number') {
+        variantStock[v] =
+          typeof p.stock === 'number'
+            ? Math.max(0, p.stock)
+            : p.inStock === false || p.soldOut
+              ? 0
+              : 12;
+      }
     }
   }
+
+  const totalStock =
+    typeof p.stock === 'number' && !p.optionVariants?.length && !Object.keys(p.variantStock || {}).length
+      ? Math.max(0, p.stock)
+      : Object.values(variantStock).reduce((sum, n) => sum + Math.max(0, Number(n || 0)), 0);
+
+  const soldOut = Boolean(p.soldOut || p.inStock === false || totalStock <= 0);
   const images =
     p.images && p.images.length > 0
       ? p.images
       : [p.image, ...(p.secondaryImage ? [p.secondaryImage] : [])].filter(Boolean);
+
   return {
     ...p,
     categories:
       p.categories && p.categories.length > 0 ? p.categories : [p.categorySlug],
     images,
+    variants,
     variantStock,
+    stock: totalStock,
+    soldOut,
+    inStock: !soldOut && totalStock > 0,
     visible: p.visible !== false,
   };
 }
@@ -813,27 +914,40 @@ function loadDb(): DatabaseSchema {
         }
       }
       products = products.map(ensureProductDefaults);
+      const existingCodes =
+        Array.isArray(parsed.discountCodes) && parsed.discountCodes.length > 0
+          ? parsed.discountCodes.map((d) => ({
+              ...d,
+              usedByEmails: Array.isArray(d.usedByEmails) ? d.usedByEmails : [],
+            }))
+          : INITIAL_DISCOUNT_CODES;
+      if (!existingCodes.some((d) => d.code === 'WELCOME10')) {
+        existingCodes.push(INITIAL_DISCOUNT_CODES[0]);
+      }
+
       return {
         users: Array.isArray(parsed.users) ? parsed.users : [],
         resetTokens: Array.isArray(parsed.resetTokens) ? parsed.resetTokens : [],
         categories:
           Array.isArray(parsed.categories) && parsed.categories.length > 0
-            ? parsed.categories
+            ? parsed.categories.map((c) => ({ ...c, showWhenEmpty: Boolean(c.showWhenEmpty) }))
             : INITIAL_CATEGORIES,
+        categoryRedirects:
+          parsed.categoryRedirects && typeof parsed.categoryRedirects === 'object'
+            ? parsed.categoryRedirects
+            : {},
         products,
         orders: Array.isArray(parsed.orders) ? parsed.orders : [],
         transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
         complaints: Array.isArray(parsed.complaints) ? parsed.complaints : [],
         adminUsers: Array.isArray(parsed.adminUsers) ? parsed.adminUsers : [],
-        discountCodes:
-          Array.isArray(parsed.discountCodes) && parsed.discountCodes.length > 0
-            ? parsed.discountCodes
-            : INITIAL_DISCOUNT_CODES,
+        discountCodes: existingCodes,
         reviews:
           Array.isArray(parsed.reviews) && parsed.reviews.length > 0
             ? parsed.reviews
             : INITIAL_REVIEWS,
         newsletter: Array.isArray(parsed.newsletter) ? parsed.newsletter : [],
+        stockHolds: Array.isArray(parsed.stockHolds) ? parsed.stockHolds : [],
         settings: parsed.settings
           ? {
               ...INITIAL_SETTINGS,
@@ -856,6 +970,7 @@ function loadDb(): DatabaseSchema {
     users: [],
     resetTokens: [],
     categories: INITIAL_CATEGORIES,
+    categoryRedirects: {},
     products: INITIAL_PRODUCTS.map(ensureProductDefaults),
     orders: [],
     transactions: [],
@@ -864,6 +979,7 @@ function loadDb(): DatabaseSchema {
     discountCodes: INITIAL_DISCOUNT_CODES,
     reviews: INITIAL_REVIEWS,
     newsletter: [],
+    stockHolds: [],
     settings: INITIAL_SETTINGS,
     activityLog: [],
   };
@@ -1038,36 +1154,227 @@ function calculatePaystackFeeServer(baseAmountNaira: number): number {
   return Math.max(0, grossTotal - baseAmountNaira);
 }
 
+function productMatchesCategory(p: ProductRecord, slug: string): boolean {
+  return p.categorySlug === slug || Boolean(p.categories?.includes(slug));
+}
+
+function purgeExpiredStockHolds(): void {
+  const now = Date.now();
+  const before = db.stockHolds.length;
+  db.stockHolds = db.stockHolds.filter((h) => h.expiresAt > now);
+  if (db.stockHolds.length !== before) {
+    saveDb(db);
+  }
+}
+
+function getRawProductStockServer(product: ProductRecord, variantNameOrId?: string): number {
+  if (product.soldOut || product.inStock === false) return 0;
+  if (product.optionVariants && product.optionVariants.length > 0) {
+    if (variantNameOrId) {
+      const matched = product.optionVariants.find(
+        (v) => v.id === variantNameOrId || formatOptionLabelServer(v.options) === variantNameOrId
+      );
+      if (matched) return Math.max(0, Number(matched.stock || 0));
+    }
+    return product.optionVariants.reduce((s, v) => s + Math.max(0, Number(v.stock || 0)), 0);
+  }
+  if (product.variantStock && Object.keys(product.variantStock).length > 0) {
+    if (variantNameOrId && typeof product.variantStock[variantNameOrId] === 'number') {
+      return Math.max(0, Number(product.variantStock[variantNameOrId]));
+    }
+    return Object.values(product.variantStock).reduce((s, n) => s + Math.max(0, Number(n || 0)), 0);
+  }
+  return typeof product.stock === 'number' ? Math.max(0, product.stock) : 12;
+}
+
+function getHeldQuantityServer(productId: string, variantNameOrId?: string, excludeRef?: string): number {
+  purgeExpiredStockHolds();
+  let held = 0;
+  for (const hold of db.stockHolds) {
+    if (excludeRef && hold.reference === excludeRef) continue;
+    for (const item of hold.items) {
+      if (item.productId !== productId) continue;
+      if (!variantNameOrId) {
+        held += item.quantity;
+      } else if (item.variantId === variantNameOrId || item.variant === variantNameOrId) {
+        held += item.quantity;
+      }
+    }
+  }
+  return held;
+}
+
+function getAvailableStockServer(product: ProductRecord, variantNameOrId?: string, excludeRef?: string): number {
+  const raw = getRawProductStockServer(product, variantNameOrId);
+  const held = getHeldQuantityServer(product.id, variantNameOrId, excludeRef);
+  return Math.max(0, raw - held);
+}
+
+function resolveUnitPriceServer(product: ProductRecord, variantNameOrId?: string): number {
+  if (variantNameOrId && product.optionVariants && product.optionVariants.length > 0) {
+    const matched = product.optionVariants.find(
+      (v) => v.id === variantNameOrId || formatOptionLabelServer(v.options) === variantNameOrId
+    );
+    if (matched && typeof matched.priceNaira === 'number' && matched.priceNaira > 0) {
+      return matched.priceNaira;
+    }
+  }
+  return product.priceNaira;
+}
+
+function deductProductStockServer(product: ProductRecord, variantNameOrId: string, qty: number): void {
+  if (product.optionVariants && product.optionVariants.length > 0) {
+    const matched = product.optionVariants.find(
+      (v) => v.id === variantNameOrId || formatOptionLabelServer(v.options) === variantNameOrId
+    );
+    if (matched) {
+      matched.stock = Math.max(0, Number(matched.stock || 0) - qty);
+    }
+  }
+  if (product.variantStock && typeof product.variantStock[variantNameOrId] === 'number') {
+    product.variantStock[variantNameOrId] = Math.max(0, product.variantStock[variantNameOrId] - qty);
+  }
+  const remaining = computeTotalProductStock(product);
+  product.stock = remaining;
+  product.inStock = remaining > 0;
+  product.soldOut = remaining <= 0;
+  if (remaining <= 0) {
+    product.statusNote = 'Sold Out';
+  }
+}
+
+function formatReviewerShortName(fullName: string): string {
+  const cleaned = String(fullName || '').trim().replace(/\s+/g, ' ');
+  if (!cleaned) return 'Verified Buyer';
+  const parts = cleaned.split(' ');
+  if (parts.length === 1) return parts[0];
+  return `${parts[0]} ${parts[parts.length - 1].charAt(0).toUpperCase()}.`;
+}
+
+function decorateProductForPublic(product: ProductRecord) {
+  const normalized = ensureProductDefaults(product);
+  const approvedReviews = db.reviews.filter(
+    (r) => r.productId === normalized.id && r.status === 'Approved'
+  );
+  const ratingCount = approvedReviews.length;
+  const ratingAverage =
+    ratingCount > 0
+      ? Number(
+          (
+            approvedReviews.reduce((sum, r) => sum + Number(r.rating || 5), 0) / ratingCount
+          ).toFixed(1)
+        )
+      : 0;
+  const availableStock = getAvailableStockServer(normalized);
+  const soldOut = Boolean(normalized.soldOut || !normalized.inStock || availableStock <= 0);
+  const optionVariants = normalized.optionVariants?.map((ov) => ({
+    ...ov,
+    stock: Math.max(0, Number(ov.stock || 0) - getHeldQuantityServer(normalized.id, ov.id)),
+  }));
+  const variantStock: Record<string, number> = {};
+  if (normalized.variantStock) {
+    for (const [k, val] of Object.entries(normalized.variantStock)) {
+      variantStock[k] = Math.max(0, Number(val || 0) - getHeldQuantityServer(normalized.id, k));
+    }
+  }
+
+  return {
+    ...normalized,
+    optionVariants,
+    variantStock,
+    stock: availableStock,
+    soldOut,
+    inStock: !soldOut,
+    ratingAverage,
+    ratingCount,
+  };
+}
+
 function resolvePromoDiscountServer(
   rawCode: unknown,
-  subtotalNaira: number
+  subtotalNaira: number,
+  deliveryFeeNaira = 0,
+  customerEmail = ''
 ): {
   code?: string;
   discountNaira: number;
+  freeDelivery: boolean;
+  deliveryDiscountNaira: number;
   label?: string;
   error?: string;
 } {
   const code = String(rawCode || '').trim().toUpperCase();
   if (!code) {
-    return { discountNaira: 0 };
+    return { discountNaira: 0, freeDelivery: false, deliveryDiscountNaira: 0 };
   }
   const promo = db.discountCodes.find((d) => d.code === code);
   if (!promo || !promo.active) {
-    return { discountNaira: 0, error: 'Invalid or paused discount code.' };
+    return {
+      discountNaira: 0,
+      freeDelivery: false,
+      deliveryDiscountNaira: 0,
+      error: 'Invalid or paused discount code.',
+    };
+  }
+  const now = Date.now();
+  if (promo.startsAt && new Date(promo.startsAt).getTime() > now) {
+    return {
+      discountNaira: 0,
+      freeDelivery: false,
+      deliveryDiscountNaira: 0,
+      error: 'This discount code is not active yet.',
+    };
+  }
+  if (promo.endsAt && new Date(promo.endsAt).getTime() < now) {
+    return {
+      discountNaira: 0,
+      freeDelivery: false,
+      deliveryDiscountNaira: 0,
+      error: 'This code has expired.',
+    };
+  }
+  if (promo.maxUses && promo.maxUses > 0 && promo.usesCount >= promo.maxUses) {
+    return {
+      discountNaira: 0,
+      freeDelivery: false,
+      deliveryDiscountNaira: 0,
+      error: 'This discount code has reached its usage limit.',
+    };
+  }
+  const normEmail = customerEmail.trim().toLowerCase();
+  if (
+    promo.oneUsePerCustomer &&
+    normEmail &&
+    Array.isArray(promo.usedByEmails) &&
+    promo.usedByEmails.includes(normEmail)
+  ) {
+    return {
+      discountNaira: 0,
+      freeDelivery: false,
+      deliveryDiscountNaira: 0,
+      error: 'You have already used this discount code.',
+    };
   }
   if (subtotalNaira < promo.minSubtotalNaira) {
     return {
       discountNaira: 0,
-      error: `Code ${code} requires a minimum subtotal of ₦${promo.minSubtotalNaira.toLocaleString('en-NG')}.`,
+      freeDelivery: false,
+      deliveryDiscountNaira: 0,
+      error: `Spend ₦${promo.minSubtotalNaira.toLocaleString('en-NG')} or more to use this code.`,
     };
   }
+  const freeDelivery = Boolean(promo.freeDelivery || promo.type === 'free_delivery');
   const rawDiscount =
     promo.type === 'percent'
       ? Math.round((subtotalNaira * promo.value) / 100)
-      : promo.value;
+      : promo.type === 'fixed'
+        ? promo.value
+        : 0;
   return {
     code,
     discountNaira: Math.min(subtotalNaira, Math.max(0, rawDiscount)),
+    freeDelivery,
+    deliveryDiscountNaira: freeDelivery ? Math.max(0, deliveryFeeNaira) : 0,
     label: promo.label,
   };
 }
@@ -1146,7 +1453,14 @@ function buildStatusEmailPreview(
       'Ready for pickup at Ibara / Oke-Ilewo Studio, Abeokuta (Mon–Sat, 9:00 AM – 6:00 PM WAT).'
     );
   } else if (status === 'Delivered') {
-    lines.push('We hope you love your pretty pieces! You can also leave a review on the product page.');
+    const firstItem = order.items[0];
+    const reviewLink = firstItem
+      ? `#/product/${firstItem.productId}?order=${encodeURIComponent(order.orderNumber)}`
+      : '#/shop';
+    lines.push(
+      'We hope you love your pretty pieces!',
+      `Leave a verified review for your order: ${reviewLink}`
+    );
   } else if (status === 'Cancelled') {
     if (extra?.reason) lines.push(`Reason: ${extra.reason}`);
     lines.push('If you already paid, our team will process your refund via Paystack.');
@@ -1374,11 +1688,19 @@ async function createServer() {
             return;
           }
 
+          const wasAlreadyPaid = order.paystackVerified;
           order.paystackFeeNaira = authoritativeFee;
           order.processing_fee = authoritativeFee;
           order.totalNaira = expectedTotalNaira;
           order.paystackVerified = true;
           order.status = 'Paid';
+          if (!wasAlreadyPaid) {
+            db.stockHolds = db.stockHolds.filter((h) => h.reference !== ref);
+            for (const item of order.items) {
+              const p = db.products.find((prod) => prod.id === item.productId);
+              if (p) deductProductStockServer(p, item.variant, item.quantity);
+            }
+          }
           const nowIso = new Date().toISOString();
           order.timeline.unshift({
             label: 'Paid',
@@ -1922,9 +2244,12 @@ async function createServer() {
   /* --------------------------- Checkout, Orders & Transactions --------------------------- */
 
   api.post('/checkout/promo', (req, res) => {
+    const user = getOptionalUser(req);
     const rawCode = req.body?.code;
     const subtotalNaira = Math.max(0, Number(req.body?.subtotalNaira || 0));
-    const result = resolvePromoDiscountServer(rawCode, subtotalNaira);
+    const deliveryFeeNaira = Math.max(0, Number(req.body?.deliveryFeeNaira || 0));
+    const email = String(req.body?.email || user?.email || '').trim().toLowerCase();
+    const result = resolvePromoDiscountServer(rawCode, subtotalNaira, deliveryFeeNaira, email);
     if (result.error) {
       res.status(400).json({ error: result.error });
       return;
@@ -1937,7 +2262,129 @@ async function createServer() {
       valid: true,
       code: result.code,
       discountNaira: result.discountNaira,
+      freeDelivery: result.freeDelivery,
+      deliveryDiscountNaira: result.deliveryDiscountNaira,
       label: result.label,
+    });
+  });
+
+  api.post('/checkout/validate', (req, res) => {
+    const user = getOptionalUser(req);
+    const reference = String(req.body?.reference || `HOLD-${crypto.randomUUID().slice(0, 8)}`).trim();
+    const email = String(req.body?.email || user?.email || '').trim().toLowerCase();
+    const deliveryType = req.body?.deliveryType === 'pickup' ? 'pickup' : 'delivery';
+    const addressFields = req.body?.addressFields || {};
+    const rawDiscountCode = req.body?.discountCode;
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+
+    if (rawItems.length === 0) {
+      res.status(400).json({ error: 'Your cart is empty.' });
+      return;
+    }
+
+    const resolvedHoldItems: StockHoldRecord['items'] = [];
+    const unavailableItems: Array<{ productId: string; name: string; available: number }> = [];
+    let subtotalNaira = 0;
+
+    for (const raw of rawItems) {
+      const product = db.products.find((p) => p.id === String(raw?.productId));
+      const qty = Math.max(1, Math.min(20, Number(raw?.quantity || 1)));
+      const variantIdOrLabel = String(raw?.variantId || raw?.variant || '');
+      const variantLabel = String(raw?.variant || product?.variants?.[0] || 'Standard');
+
+      if (!product || product.visible === false) {
+        unavailableItems.push({
+          productId: String(raw?.productId || ''),
+          name: 'Unavailable item',
+          available: 0,
+        });
+        continue;
+      }
+
+      const available = getAvailableStockServer(product, variantIdOrLabel || variantLabel, reference);
+      if (available < qty) {
+        unavailableItems.push({
+          productId: product.id,
+          name: `${product.name}${variantLabel ? ` (${variantLabel})` : ''}`,
+          available,
+        });
+        continue;
+      }
+
+      const unitPrice = resolveUnitPriceServer(product, variantIdOrLabel || variantLabel);
+      subtotalNaira += unitPrice * qty;
+      resolvedHoldItems.push({
+        productId: product.id,
+        variant: variantLabel,
+        variantId: raw?.variantId ? String(raw.variantId) : undefined,
+        quantity: qty,
+      });
+    }
+
+    if (unavailableItems.length > 0) {
+      const first = unavailableItems[0];
+      res.status(409).json({
+        error:
+          first.available <= 0
+            ? `${first.name} is sold out or no longer available.`
+            : `Only ${first.available} of ${first.name} left in stock.`,
+        unavailableItems,
+      });
+      return;
+    }
+
+    const city = String(addressFields?.city || '');
+    const state = String(addressFields?.state || '');
+    const { zoneName, feeNaira: baseDeliveryFeeNaira } = calculateDeliveryFeeServer(
+      deliveryType,
+      city,
+      state
+    );
+
+    const promoResolved = resolvePromoDiscountServer(
+      rawDiscountCode,
+      subtotalNaira,
+      baseDeliveryFeeNaira,
+      email
+    );
+    if (promoResolved.error) {
+      res.status(400).json({ error: promoResolved.error });
+      return;
+    }
+
+    const effectiveDeliveryFeeNaira = Math.max(
+      0,
+      baseDeliveryFeeNaira - promoResolved.deliveryDiscountNaira
+    );
+    const discountedSubtotal = Math.max(0, subtotalNaira - promoResolved.discountNaira);
+    const baseOrderNaira = discountedSubtotal + effectiveDeliveryFeeNaira;
+    const paystackFeeNaira = calculatePaystackFeeServer(baseOrderNaira);
+    const totalNaira = baseOrderNaira + paystackFeeNaira;
+
+    // Reserve stock for 15 minutes
+    purgeExpiredStockHolds();
+    db.stockHolds = db.stockHolds.filter((h) => h.reference !== reference);
+    db.stockHolds.push({
+      reference,
+      items: resolvedHoldItems,
+      expiresAt: Date.now() + 15 * 60 * 1000,
+    });
+    saveDb(db);
+
+    res.json({
+      valid: true,
+      reference,
+      zoneName,
+      subtotalNaira,
+      discountCode: promoResolved.code,
+      discountLabel: promoResolved.label,
+      discountNaira: promoResolved.discountNaira,
+      freeDelivery: promoResolved.freeDelivery,
+      deliveryDiscountNaira: promoResolved.deliveryDiscountNaira,
+      deliveryFeeNaira: effectiveDeliveryFeeNaira,
+      paystackFeeNaira,
+      totalNaira,
+      holdExpiresAt: Date.now() + 15 * 60 * 1000,
     });
   });
 
@@ -1967,42 +2414,67 @@ async function createServer() {
       return;
     }
 
-    // Recompute authoritative subtotal from server catalog
+    // Recompute authoritative subtotal and enforce available stock
     const resolvedItems: OrderRecord['items'] = [];
+    const stockDeductions: Array<{ product: ProductRecord; variantKey: string; qty: number }> = [];
     for (const raw of rawItems) {
       const product = db.products.find((p) => p.id === String(raw?.productId));
       const qty = Math.max(1, Math.min(20, Number(raw?.quantity || 1)));
-      if (!product || !product.inStock) {
-        res.status(400).json({ error: `Product ${String(raw?.productId)} is unavailable.` });
+      const variantLabel = String(raw?.variant || product?.variants?.[0] || 'Standard');
+      const variantIdOrLabel = String(raw?.variantId || variantLabel);
+
+      if (!product || product.visible === false) {
+        res.status(409).json({ error: `One of your selected items is no longer available.` });
         return;
       }
+
+      const available = getAvailableStockServer(product, variantIdOrLabel, reference);
+      if (available < qty) {
+        res.status(409).json({
+          error:
+            available <= 0
+              ? `${product.name} (${variantLabel}) just sold out.`
+              : `Only ${available} of ${product.name} (${variantLabel}) left in stock.`,
+        });
+        return;
+      }
+
+      const unitPrice = resolveUnitPriceServer(product, variantIdOrLabel);
       resolvedItems.push({
         productId: product.id,
         name: product.name,
-        variant: String(raw?.variant || product.variants?.[0] || 'Standard'),
+        variant: variantLabel,
         quantity: qty,
-        unitPriceNaira: product.priceNaira,
-        lineTotalNaira: product.priceNaira * qty,
+        unitPriceNaira: unitPrice,
+        lineTotalNaira: unitPrice * qty,
         image: product.image,
       });
+      stockDeductions.push({ product, variantKey: variantIdOrLabel, qty });
     }
 
     const subtotalNaira = resolvedItems.reduce((s, i) => s + i.lineTotalNaira, 0);
-    const promoResolved = resolvePromoDiscountServer(rawDiscountCode, subtotalNaira);
+    const city = String(addressFields?.city || '');
+    const state = String(addressFields?.state || '');
+    const { zoneName, feeNaira: baseDeliveryFeeNaira } = calculateDeliveryFeeServer(
+      deliveryType,
+      city,
+      state
+    );
+
+    const promoResolved = resolvePromoDiscountServer(
+      rawDiscountCode,
+      subtotalNaira,
+      baseDeliveryFeeNaira,
+      email
+    );
     if (promoResolved.error) {
       res.status(400).json({ error: promoResolved.error });
       return;
     }
     const discountNaira = promoResolved.discountNaira;
+    const deliveryFeeNaira = Math.max(0, baseDeliveryFeeNaira - promoResolved.deliveryDiscountNaira);
     const discountedSubtotal = Math.max(0, subtotalNaira - discountNaira);
 
-    const city = String(addressFields?.city || '');
-    const state = String(addressFields?.state || '');
-    const { zoneName, feeNaira: deliveryFeeNaira } = calculateDeliveryFeeServer(
-      deliveryType,
-      city,
-      state
-    );
     // Discount is deducted before computing Paystack processing fee (Option A)
     const baseOrderNaira = discountedSubtotal + deliveryFeeNaira;
     const paystackFeeNaira = calculatePaystackFeeServer(baseOrderNaira);
@@ -2051,6 +2523,7 @@ async function createServer() {
           orderStatus = 'Paid';
           txStatus = 'Successful';
         } else {
+          db.stockHolds = db.stockHolds.filter((h) => h.reference !== reference);
           const failedTx: TransactionRecord = {
             id: `tx-${crypto.randomUUID().slice(0, 8)}`,
             reference,
@@ -2081,6 +2554,22 @@ async function createServer() {
       txStatus = 'Successful';
     }
 
+    // Deduct stock, release hold, and increment discount code usage
+    db.stockHolds = db.stockHolds.filter((h) => h.reference !== reference);
+    for (const d of stockDeductions) {
+      deductProductStockServer(d.product, d.variantKey, d.qty);
+    }
+    if (promoResolved.code) {
+      const promo = db.discountCodes.find((d) => d.code === promoResolved.code);
+      if (promo) {
+        promo.usesCount += 1;
+        if (!promo.usedByEmails) promo.usedByEmails = [];
+        if (email && !promo.usedByEmails.includes(email)) {
+          promo.usedByEmails.push(email);
+        }
+      }
+    }
+
     const orderNumber = `BMS-${Math.floor(1000 + Math.random() * 9000)}`;
     const nowIso = new Date().toISOString();
 
@@ -2101,7 +2590,7 @@ async function createServer() {
       items: resolvedItems,
       subtotalNaira,
       discountCode: promoResolved.code,
-      discountNaira,
+      discountNaira: discountNaira + promoResolved.deliveryDiscountNaira,
       deliveryFeeNaira,
       paystackFeeNaira,
       processing_fee: paystackFeeNaira,
@@ -2140,7 +2629,7 @@ async function createServer() {
       method: payChannel,
       amountNaira: totalNaira,
       processing_fee: paystackFeeNaira,
-      discountNaira,
+      discountNaira: discountNaira + promoResolved.deliveryDiscountNaira,
       status: txStatus,
     };
 
@@ -2457,17 +2946,37 @@ async function createServer() {
     const visible = db.categories
       .filter((c) => c.visible)
       .sort((a, b) => a.sortOrder - b.sortOrder)
-      .map((c) => ({
-        ...c,
-        productCount: db.products.filter(
-          (p) => p.categorySlug === c.slug && p.inStock
-        ).length,
-      }));
+      .map((c) => {
+        const visibleProducts = db.products.filter(
+          (p) => p.visible !== false && productMatchesCategory(p, c.slug)
+        );
+        return {
+          ...c,
+          productCount: visibleProducts.length,
+        };
+      })
+      .filter((c) => c.productCount > 0 || Boolean(c.showWhenEmpty));
     res.json({ categories: visible });
   });
 
   api.get('/categories/:slug', (req, res) => {
-    const slug = String(req.params.slug);
+    const slug = String(req.params.slug).trim().toLowerCase();
+    const redirectedSlug = db.categoryRedirects[slug];
+    if (redirectedSlug) {
+      const targetCat = db.categories.find((c) => c.slug === redirectedSlug && c.visible);
+      if (targetCat) {
+        res.json({
+          redirectToSlug: targetCat.slug,
+          category: {
+            ...targetCat,
+            productCount: db.products.filter(
+              (p) => p.visible !== false && productMatchesCategory(p, targetCat.slug)
+            ).length,
+          },
+        });
+        return;
+      }
+    }
     const cat = db.categories.find((c) => c.slug === slug && c.visible);
     if (!cat) {
       res.status(404).json({ error: 'Category not found' });
@@ -2477,69 +2986,15 @@ async function createServer() {
       category: {
         ...cat,
         productCount: db.products.filter(
-          (p) => p.categorySlug === cat.slug && p.inStock
+          (p) => p.visible !== false && productMatchesCategory(p, cat.slug)
         ).length,
       },
     });
   });
 
-  api.get('/categories/:slug/products', (req, res) => {
-    const slug = String(req.params.slug);
-    const cat = db.categories.find((c) => c.slug === slug && c.visible);
-    if (!cat) {
-      res.status(404).json({ error: 'Category not found' });
-      return;
-    }
-
-    const sort = String(req.query.sort || 'featured');
-    const minPrice = Number(req.query.minPrice || 0);
-    const maxPrice = Number(req.query.maxPrice || 0);
-    const inStockOnly = req.query.inStock === 'true';
-    const page = Math.max(1, Number(req.query.page || 1));
-    const limit = Math.max(1, Math.min(50, Number(req.query.limit || 24)));
-
-    let items = db.products.filter((p) => p.categorySlug === slug);
-    if (inStockOnly) items = items.filter((p) => p.inStock);
-    if (minPrice > 0) items = items.filter((p) => p.priceNaira >= minPrice);
-    if (maxPrice > 0) items = items.filter((p) => p.priceNaira <= maxPrice);
-
-    if (sort === 'price_asc') {
-      items = [...items].sort((a, b) => a.priceNaira - b.priceNaira);
-    } else if (sort === 'price_desc') {
-      items = [...items].sort((a, b) => b.priceNaira - a.priceNaira);
-    } else if (sort === 'newest') {
-      items = [...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    } else {
-      items = [...items].sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)));
-    }
-
-    const total = items.length;
-    const paged = items.slice((page - 1) * limit, page * limit);
-    res.json({ products: paged, total, page, limit });
-  });
-
-  api.get('/products', (_req, res) => {
-    const visibleSlugs = new Set(db.categories.filter((c) => c.visible).map((c) => c.slug));
-    res.json({
-      products: db.products.filter((p) => visibleSlugs.has(p.categorySlug)),
-    });
-  });
-
-  api.get('/products/new', (req, res) => {
-    const count = Math.max(1, Math.min(12, Number(req.query.count || 4)));
-    const visibleSlugs = new Set(db.categories.filter((c) => c.visible).map((c) => c.slug));
-    const newest = db.products
-      .filter((p) => p.inStock && visibleSlugs.has(p.categorySlug))
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .slice(0, count);
-    res.json({ products: newest });
-  });
-
-  api.get('/products/bestsellers', (req, res) => {
-    const count = Math.max(1, Math.min(12, Number(req.query.count || 4)));
+  function computeBestsellerSalesMap(): Map<string, number> {
     const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
     const salesCounts = new Map<string, number>();
-
     for (const order of db.orders) {
       if (order.status === 'Cancelled' || order.status === 'Refunded') continue;
       if (new Date(order.createdAt).getTime() < cutoff) continue;
@@ -2550,16 +3005,177 @@ async function createServer() {
         );
       }
     }
+    return salesCounts;
+  }
 
+  function sortProductsList(items: ProductRecord[], sort: string): ProductRecord[] {
+    if (sort === 'price_asc') {
+      return [...items].sort((a, b) => a.priceNaira - b.priceNaira);
+    }
+    if (sort === 'price_desc') {
+      return [...items].sort((a, b) => b.priceNaira - a.priceNaira);
+    }
+    if (sort === 'newest') {
+      return [...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
+    if (sort === 'bestsellers') {
+      const salesCounts = computeBestsellerSalesMap();
+      return [...items].sort((a, b) => {
+        const diff = (salesCounts.get(b.id) || 0) - (salesCounts.get(a.id) || 0);
+        if (diff !== 0) return diff;
+        return Number(Boolean(b.featured)) - Number(Boolean(a.featured));
+      });
+    }
+    return [...items].sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)));
+  }
+
+  api.get('/categories/:slug/products', (req, res) => {
+    const slug = String(req.params.slug).trim().toLowerCase();
+    const redirectedSlug = db.categoryRedirects[slug];
+    const resolvedSlug = redirectedSlug || slug;
+    const cat = db.categories.find((c) => c.slug === resolvedSlug && c.visible);
+    if (!cat) {
+      res.status(404).json({ error: 'Category not found' });
+      return;
+    }
+
+    const sort = String(req.query.sort || 'newest');
+    const minPrice = Number(req.query.minPrice || 0);
+    const maxPrice = Number(req.query.maxPrice || 0);
+    const inStockOnly = req.query.inStock === 'true';
+    const page = Math.max(1, Number(req.query.page || 1));
+    const limit = Math.max(1, Math.min(50, Number(req.query.limit || 12)));
+
+    let items = db.products.filter(
+      (p) => p.visible !== false && productMatchesCategory(p, cat.slug)
+    );
+    if (inStockOnly) {
+      items = items.filter((p) => getAvailableStockServer(p) > 0 && p.inStock !== false && !p.soldOut);
+    }
+    if (minPrice > 0) items = items.filter((p) => p.priceNaira >= minPrice);
+    if (maxPrice > 0) items = items.filter((p) => p.priceNaira <= maxPrice);
+
+    items = sortProductsList(items, sort);
+    const total = items.length;
+    const paged = items.slice((page - 1) * limit, page * limit).map(decorateProductForPublic);
+    res.json({
+      redirectToSlug: redirectedSlug ? cat.slug : undefined,
+      category: cat,
+      products: paged,
+      total,
+      page,
+      limit,
+      hasMore: page * limit < total,
+    });
+  });
+
+  api.get('/products/search', (req, res) => {
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const categorySlug = String(req.query.category || '').trim().toLowerCase();
+    const sort = String(req.query.sort || 'newest');
+    const minPrice = Number(req.query.minPrice || 0);
+    const maxPrice = Number(req.query.maxPrice || 0);
+    const inStockOnly = req.query.inStock === 'true';
+    const page = Math.max(1, Number(req.query.page || 1));
+    const limit = Math.max(1, Math.min(50, Number(req.query.limit || 12)));
+
+    const visibleCats = db.categories.filter((c) => c.visible);
+    const visibleSlugs = new Set(visibleCats.map((c) => c.slug));
+    const catNameMap = new Map(visibleCats.map((c) => [c.slug, c.name.toLowerCase()]));
+
+    const matchingCategories = q
+      ? visibleCats
+          .filter(
+            (c) =>
+              c.name.toLowerCase().includes(q) ||
+              c.slug.toLowerCase().includes(q) ||
+              c.description.toLowerCase().includes(q)
+          )
+          .map((c) => ({
+            ...c,
+            productCount: db.products.filter(
+              (p) => p.visible !== false && productMatchesCategory(p, c.slug)
+            ).length,
+          }))
+          .filter((c) => c.productCount > 0 || Boolean(c.showWhenEmpty))
+      : [];
+
+    let items = db.products.filter((p) => {
+      if (p.visible === false) return false;
+      const cats = p.categories && p.categories.length > 0 ? p.categories : [p.categorySlug];
+      if (!cats.some((slug) => visibleSlugs.has(slug))) return false;
+      if (categorySlug && !productMatchesCategory(p, categorySlug)) return false;
+      if (inStockOnly && (getAvailableStockServer(p) <= 0 || p.soldOut || !p.inStock)) return false;
+      if (minPrice > 0 && p.priceNaira < minPrice) return false;
+      if (maxPrice > 0 && p.priceNaira > maxPrice) return false;
+      if (!q) return true;
+      const catNamesText = cats.map((s) => catNameMap.get(s) || s).join(' ');
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.shortNote.toLowerCase().includes(q) ||
+        p.description.toLowerCase().includes(q) ||
+        catNamesText.includes(q)
+      );
+    });
+
+    items = sortProductsList(items, sort);
+    const total = items.length;
+    const paged = items.slice((page - 1) * limit, page * limit).map(decorateProductForPublic);
+
+    res.json({
+      categories: matchingCategories,
+      products: paged,
+      total,
+      page,
+      limit,
+      hasMore: page * limit < total,
+    });
+  });
+
+  api.get('/products', (_req, res) => {
+    const visibleSlugs = new Set(db.categories.filter((c) => c.visible).map((c) => c.slug));
+    const list = db.products
+      .filter((p) => {
+        if (p.visible === false) return false;
+        const cats = p.categories && p.categories.length > 0 ? p.categories : [p.categorySlug];
+        return cats.some((slug) => visibleSlugs.has(slug));
+      })
+      .map(decorateProductForPublic);
+    res.json({ products: list });
+  });
+
+  api.get('/products/new', (req, res) => {
+    const count = Math.max(1, Math.min(12, Number(req.query.count || 4)));
+    const visibleSlugs = new Set(db.categories.filter((c) => c.visible).map((c) => c.slug));
+    const newest = db.products
+      .filter((p) => {
+        if (p.visible === false || getAvailableStockServer(p) <= 0) return false;
+        const cats = p.categories && p.categories.length > 0 ? p.categories : [p.categorySlug];
+        return cats.some((slug) => visibleSlugs.has(slug));
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, count)
+      .map(decorateProductForPublic);
+    res.json({ products: newest });
+  });
+
+  api.get('/products/bestsellers', (req, res) => {
+    const count = Math.max(1, Math.min(12, Number(req.query.count || 4)));
+    const salesCounts = computeBestsellerSalesMap();
     const visibleSlugs = new Set(db.categories.filter((c) => c.visible).map((c) => c.slug));
     const ranked = db.products
-      .filter((p) => p.inStock && visibleSlugs.has(p.categorySlug))
+      .filter((p) => {
+        if (p.visible === false || getAvailableStockServer(p) <= 0) return false;
+        const cats = p.categories && p.categories.length > 0 ? p.categories : [p.categorySlug];
+        return cats.some((slug) => visibleSlugs.has(slug));
+      })
       .sort((a, b) => {
         const featDiff = Number(Boolean(b.featured)) - Number(Boolean(a.featured));
         if (featDiff !== 0) return featDiff;
         return (salesCounts.get(b.id) || 0) - (salesCounts.get(a.id) || 0);
       })
-      .slice(0, count);
+      .slice(0, count)
+      .map(decorateProductForPublic);
     res.json({ products: ranked });
   });
 
@@ -2580,9 +3196,13 @@ async function createServer() {
     );
 
     const visibleSlugs = new Set(db.categories.filter((c) => c.visible).map((c) => c.slug));
-    const basePool = db.products.filter(
-      (p) => p.inStock && visibleSlugs.has(p.categorySlug) && !excludeSet.has(p.id)
-    );
+    const basePool = db.products.filter((p) => {
+      if (p.visible === false || getAvailableStockServer(p) <= 0 || excludeSet.has(p.id)) {
+        return false;
+      }
+      const cats = p.categories && p.categories.length > 0 ? p.categories : [p.categorySlug];
+      return cats.some((slug) => visibleSlugs.has(slug));
+    });
 
     const shuffleArr = (arr: ProductRecord[]) => {
       const copy = [...arr];
@@ -2609,16 +3229,18 @@ async function createServer() {
       catCount.set(prod.categorySlug, seenInCat + 1);
     }
 
-    res.json({ products: chosen });
+    res.json({ products: chosen.map(decorateProductForPublic) });
   });
 
   api.get('/products/:id', (req, res) => {
-    const prod = db.products.find((p) => p.id === String(req.params.id));
+    const prod = db.products.find(
+      (p) => p.id === String(req.params.id) && p.visible !== false
+    );
     if (!prod) {
       res.status(404).json({ error: 'Product not found' });
       return;
     }
-    res.json({ product: prod });
+    res.json({ product: decorateProductForPublic(prod) });
   });
 
   /* --------------------------- Public Store Config, Reviews & Newsletter --------------------------- */
@@ -2640,10 +3262,20 @@ async function createServer() {
 
   api.get('/products/:id/reviews', (req, res) => {
     const prodId = String(req.params.id);
-    const reviews = db.reviews.filter(
-      (r) => r.productId === prodId && r.status === 'Approved'
-    );
-    res.json({ reviews });
+    const reviews = db.reviews
+      .filter((r) => r.productId === prodId && r.status === 'Approved')
+      .map((r) => ({
+        ...r,
+        authorName: formatReviewerShortName(r.authorName),
+      }));
+    const ratingCount = reviews.length;
+    const ratingAverage =
+      ratingCount > 0
+        ? Number(
+            (reviews.reduce((s, r) => s + Number(r.rating || 5), 0) / ratingCount).toFixed(1)
+          )
+        : 0;
+    res.json({ reviews, ratingAverage, ratingCount });
   });
 
   api.post('/products/:id/reviews', (req, res) => {
@@ -2653,26 +3285,77 @@ async function createServer() {
       res.status(404).json({ error: 'Product not found' });
       return;
     }
-    const authorName = String(req.body?.authorName || '').trim();
-    const rating = Math.max(1, Math.min(5, Number(req.body?.rating || 5)));
-    const text = String(req.body?.text || '').trim();
-    if (!authorName || text.length < 10) {
-      res.status(400).json({ error: 'Enter your name and a brief review (at least 10 characters).' });
+    const user = getOptionalUser(req);
+    const suppliedOrderNum = String(req.body?.orderNumber || '').trim().toLowerCase();
+    const suppliedEmail = String(req.body?.email || user?.email || '').trim().toLowerCase();
+
+    // Only customers with a Delivered order containing this product can submit a review
+    const deliveredOrder = db.orders.find((o) => {
+      if (o.status !== 'Delivered') return false;
+      const containsProduct = o.items.some((item) => item.productId === prodId);
+      if (!containsProduct) return false;
+      if (user) {
+        if (o.userId === user.id || o.email.toLowerCase() === user.email.toLowerCase()) {
+          return !suppliedOrderNum || o.orderNumber.toLowerCase() === suppliedOrderNum;
+        }
+      }
+      if (suppliedOrderNum && suppliedEmail) {
+        return (
+          o.orderNumber.toLowerCase() === suppliedOrderNum &&
+          o.email.toLowerCase() === suppliedEmail
+        );
+      }
+      return false;
+    });
+
+    if (!deliveredOrder) {
+      res.status(403).json({
+        error: 'Only customers with a delivered order for this item can submit a review. Enter your delivered order number and email, or log in to your account.',
+      });
       return;
     }
+
+    const rawAuthor = String(req.body?.authorName || deliveredOrder.customerName || user?.fullName || '').trim();
+    const rating = Math.max(1, Math.min(5, Math.round(Number(req.body?.rating || 0))));
+    const text = String(req.body?.text || '').trim().slice(0, 500);
+    const photos = Array.isArray(req.body?.photos)
+      ? req.body.photos
+          .map(String)
+          .filter((u: string) => u.startsWith('/api/uploads/'))
+          .slice(0, 2)
+      : [];
+
+    if (!rating || rating < 1 || rating > 5) {
+      res.status(400).json({ error: 'Select a star rating from 1 to 5.' });
+      return;
+    }
+
+    const alreadyReviewed = db.reviews.some(
+      (r) => r.productId === prodId && r.orderNumber === deliveredOrder.orderNumber
+    );
+    if (alreadyReviewed) {
+      res.status(409).json({ error: 'You have already submitted a review for this order item.' });
+      return;
+    }
+
     const created: ReviewRecord = {
       id: `rev-${crypto.randomUUID().slice(0, 8)}`,
       productId: product.id,
       productName: product.name,
-      authorName,
+      authorName: formatReviewerShortName(rawAuthor),
+      orderNumber: deliveredOrder.orderNumber,
       rating,
       text,
+      photos,
       status: 'Pending',
       createdAt: new Date().toISOString(),
     };
     db.reviews.unshift(created);
     saveDb(db);
-    res.status(201).json({ review: created });
+    res.status(201).json({
+      review: created,
+      message: 'Thank you! Your review has been submitted and is awaiting studio approval.',
+    });
   });
 
   api.post('/newsletter', (req, res) => {
@@ -2681,16 +3364,50 @@ async function createServer() {
       res.status(400).json({ error: 'Enter a valid email address.' });
       return;
     }
-    const exists = db.newsletter.some((n) => n.email === email);
-    if (!exists) {
-      db.newsletter.unshift({
+    let existing = db.newsletter.find((n) => n.email === email);
+    if (!existing) {
+      existing = {
         id: `sub-${crypto.randomUUID().slice(0, 8)}`,
         email,
+        unsubscribeToken: crypto.randomBytes(16).toString('hex'),
+        unsubscribed: false,
         createdAt: new Date().toISOString(),
-      });
-      saveDb(db);
+      };
+      db.newsletter.unshift(existing);
+    } else {
+      existing.unsubscribed = false;
+      if (!existing.unsubscribeToken) {
+        existing.unsubscribeToken = crypto.randomBytes(16).toString('hex');
+      }
     }
-    res.status(201).json({ subscribed: true });
+    saveDb(db);
+    res.status(201).json({
+      subscribed: true,
+      message: "You're on the list.",
+      welcomeCode: 'WELCOME10',
+      unsubscribeUrl: `/api/newsletter/unsubscribe?email=${encodeURIComponent(email)}&token=${encodeURIComponent(existing.unsubscribeToken || '')}`,
+    });
+  });
+
+  api.get('/newsletter/unsubscribe', (req, res) => {
+    const email = String(req.query.email || '').trim().toLowerCase();
+    const token = String(req.query.token || '').trim();
+    const sub = db.newsletter.find((n) => n.email === email);
+    if (!sub || (sub.unsubscribeToken && sub.unsubscribeToken !== token)) {
+      res.status(404).send(
+        '<html><body style="font-family:sans-serif;background:#FCE7EE;color:#3A1626;padding:40px;text-align:center;"><h1>Unsubscribe link invalid</h1><p>We could not match this newsletter subscription.</p></body></html>'
+      );
+      return;
+    }
+    sub.unsubscribed = true;
+    saveDb(db);
+    if (req.accepts('json') && !req.accepts('html')) {
+      res.json({ unsubscribed: true, message: "You've been unsubscribed from Bamsthetics.ng emails." });
+      return;
+    }
+    res.type('html').send(
+      `<!doctype html><html><head><title>Unsubscribed | Bamsthetics.ng</title></head><body style="font-family:sans-serif;background:#FCE7EE;color:#3A1626;padding:48px 20px;text-align:center;"><div style="max-width:440px;margin:0 auto;background:#FFF6F9;border:1px solid #F5C3D3;padding:32px;border-radius:16px;"><h1 style="font-family:Georgia,serif;color:#D13069;margin-top:0;">Bamsthetics.ng</h1><p><strong>${email}</strong> has been unsubscribed from new arrivals emails.</p><a href="/" style="display:inline-block;margin-top:16px;padding:10px 20px;background:#D13069;color:#FFF6F9;text-decoration:none;border-radius:999px;">Back to shop</a></div></body></html>`
+    );
   });
 
   /* --------------------------- Admin Auth & Operations --------------------------- */
@@ -2972,15 +3689,45 @@ async function createServer() {
     const images = Array.isArray(req.body?.images) && req.body.images.length > 0
       ? req.body.images.map(String).filter(Boolean)
       : [String(req.body?.image || '/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg')];
-    const variants = Array.isArray(req.body?.variants) && req.body.variants.length > 0
-      ? req.body.variants.map(String).filter(Boolean)
-      : ['Standard'];
+
+    const options = Array.isArray(req.body?.options)
+      ? (req.body.options as ProductOptionGroup[]).filter(
+          (g) => g && g.name && Array.isArray(g.values) && g.values.length > 0
+        )
+      : undefined;
+    const optionVariants = Array.isArray(req.body?.optionVariants)
+      ? (req.body.optionVariants as ProductOptionVariant[]).map((ov) => ({
+          id: ov.id || `var-${crypto.randomUUID().slice(0, 6)}`,
+          options: ov.options || {},
+          priceNaira: ov.priceNaira ? Math.max(100, Number(ov.priceNaira)) : undefined,
+          stock: Math.max(0, Number(ov.stock ?? 0)),
+          image: ov.image ? String(ov.image).trim() : undefined,
+        }))
+      : undefined;
+
+    const variants =
+      optionVariants && optionVariants.length > 0
+        ? optionVariants.map((ov) => formatOptionLabelServer(ov.options))
+        : Array.isArray(req.body?.variants) && req.body.variants.length > 0
+          ? req.body.variants.map(String).filter(Boolean)
+          : ['Standard'];
     const variantStock = (req.body?.variantStock as Record<string, number>) || {};
     const resolvedStock: Record<string, number> = {};
-    for (const v of variants) {
-      resolvedStock[v] = Math.max(0, Number(variantStock[v] ?? 10));
+    if (optionVariants && optionVariants.length > 0) {
+      for (const ov of optionVariants) {
+        resolvedStock[formatOptionLabelServer(ov.options)] = ov.stock;
+      }
+    } else {
+      const explicitStock =
+        req.body?.stock !== undefined ? Math.max(0, Number(req.body.stock)) : undefined;
+      for (const v of variants) {
+        resolvedStock[v] = Math.max(0, Number(variantStock[v] ?? explicitStock ?? 10));
+      }
     }
-    const anyInStock = Object.values(resolvedStock).some((n) => n > 0);
+
+    const totalStock = Object.values(resolvedStock).reduce((s, n) => s + Math.max(0, n), 0);
+    const soldOut = Boolean(req.body?.soldOut) || totalStock <= 0 || req.body?.inStock === false;
+
     if (!name || priceNaira <= 0) {
       res.status(400).json({ error: 'Product name and valid price are required.' });
       return;
@@ -3002,11 +3749,15 @@ async function createServer() {
       description: description || shortNote,
       variants,
       variantStock: resolvedStock,
-      variantLabel: String(req.body?.variantLabel || 'Option').trim(),
-      statusNote: String(req.body?.statusNote || 'New').trim(),
+      variantLabel: String(req.body?.variantLabel || options?.[0]?.name || 'Option').trim(),
+      options,
+      optionVariants,
+      stock: totalStock,
+      soldOut,
+      statusNote: soldOut ? 'Sold Out' : String(req.body?.statusNote || 'New').trim(),
       dimensions: String(req.body?.dimensions || '').trim() || undefined,
       featured: Boolean(req.body?.featured),
-      inStock: req.body?.inStock !== false && anyInStock,
+      inStock: !soldOut,
       visible: req.body?.visible !== false,
       createdAt: new Date().toISOString(),
     });
@@ -3045,24 +3796,57 @@ async function createServer() {
     } else if (req.body?.image !== undefined) {
       prod.image = String(req.body.image).trim();
     }
+    if (req.body?.options !== undefined) {
+      prod.options = Array.isArray(req.body.options) ? req.body.options : [];
+    }
+    if (req.body?.optionVariants !== undefined) {
+      prod.optionVariants = Array.isArray(req.body.optionVariants)
+        ? (req.body.optionVariants as ProductOptionVariant[]).map((ov) => ({
+            id: ov.id || `var-${crypto.randomUUID().slice(0, 6)}`,
+            options: ov.options || {},
+            priceNaira: ov.priceNaira ? Math.max(100, Number(ov.priceNaira)) : undefined,
+            stock: Math.max(0, Number(ov.stock ?? 0)),
+            image: ov.image ? String(ov.image).trim() : undefined,
+          }))
+        : [];
+    }
     if (Array.isArray(req.body?.variants) && req.body.variants.length > 0) {
       prod.variants = req.body.variants.map(String).filter(Boolean);
     }
     if (req.body?.variantStock !== undefined) {
       prod.variantStock = req.body.variantStock as Record<string, number>;
     }
+    if (req.body?.stock !== undefined) {
+      prod.stock = Math.max(0, Number(req.body.stock));
+      if (!prod.optionVariants?.length && prod.variants?.length) {
+        const nextStock: Record<string, number> = {};
+        for (const v of prod.variants) nextStock[v] = prod.stock;
+        prod.variantStock = nextStock;
+      }
+    }
+    if (req.body?.soldOut !== undefined) {
+      prod.soldOut = Boolean(req.body.soldOut);
+      if (prod.soldOut) prod.inStock = false;
+    }
     if (req.body?.statusNote !== undefined) prod.statusNote = String(req.body.statusNote).trim();
     if (req.body?.featured !== undefined) prod.featured = Boolean(req.body.featured);
     if (req.body?.visible !== undefined) prod.visible = Boolean(req.body.visible);
-    if (req.body?.inStock !== undefined) prod.inStock = Boolean(req.body.inStock);
+    if (req.body?.inStock !== undefined) {
+      prod.inStock = Boolean(req.body.inStock);
+      if (req.body?.soldOut === undefined) prod.soldOut = !prod.inStock;
+    }
+
+    const updated = ensureProductDefaults(prod);
+    const idx = db.products.findIndex((p) => p.id === prod.id);
+    if (idx !== -1) db.products[idx] = updated;
 
     const priceNote =
-      prevPrice !== prod.priceNaira
-        ? `Price changed ₦${prevPrice.toLocaleString('en-NG')} → ₦${prod.priceNaira.toLocaleString('en-NG')}`
+      prevPrice !== updated.priceNaira
+        ? `Price changed ₦${prevPrice.toLocaleString('en-NG')} → ₦${updated.priceNaira.toLocaleString('en-NG')}`
         : 'Updated product details';
-    logAdminActivity(actor, 'Updated product', prod.name, priceNote);
+    logAdminActivity(actor, 'Updated product', updated.name, priceNote);
     saveDb(db);
-    res.json({ product: ensureProductDefaults(prod) });
+    res.json({ product: updated });
   });
 
   api.delete('/admin/products/:id', requireAdmin, (req, res) => {
@@ -3090,9 +3874,14 @@ async function createServer() {
       updatedCount += 1;
       if (action === 'hide') return { ...p, visible: false };
       if (action === 'show') return { ...p, visible: true };
-      if (action === 'sold_out') return { ...p, inStock: false, statusNote: 'Sold Out' };
+      if (action === 'sold_out') return { ...p, inStock: false, soldOut: true, stock: 0, statusNote: 'Sold Out' };
       if (action === 'change_category' && categorySlug) {
         return { ...p, categorySlug, categories: [categorySlug] };
+      }
+      if (action === 'add_to_category' && categorySlug) {
+        const existing = Array.isArray(p.categories) && p.categories.length > 0 ? p.categories : [p.categorySlug];
+        const nextCats = existing.includes(categorySlug) ? existing : [...existing, categorySlug];
+        return { ...p, categories: nextCats };
       }
       return p;
     });
@@ -3108,9 +3897,29 @@ async function createServer() {
       .sort((a, b) => a.sortOrder - b.sortOrder)
       .map((c) => ({
         ...c,
-        productCount: db.products.filter((p) => p.categorySlug === c.slug).length,
+        productCount: db.products.filter((p) => productMatchesCategory(p, c.slug)).length,
       }));
-    res.json({ categories: all });
+    res.json({ categories: all, redirects: db.categoryRedirects });
+  });
+
+  api.put('/admin/categories/reorder', requireAdmin, (req, res) => {
+    const actor = (req as Request & { adminActor: AdminActor }).adminActor;
+    const orderedIds: string[] = Array.isArray(req.body?.orderedIds)
+      ? req.body.orderedIds.map(String)
+      : [];
+    if (orderedIds.length === 0) {
+      res.status(400).json({ error: 'Ordered category list required.' });
+      return;
+    }
+    orderedIds.forEach((idOrSlug: string, index: number) => {
+      const cat = db.categories.find((c) => c.id === idOrSlug || c.slug === idOrSlug);
+      if (cat) cat.sortOrder = index + 1;
+    });
+    logAdminActivity(actor, 'Reordered categories', `${orderedIds.length} categories`, 'Updated display order');
+    saveDb(db);
+    res.json({
+      categories: [...db.categories].sort((a, b) => a.sortOrder - b.sortOrder),
+    });
   });
 
   api.post('/admin/categories', requireAdmin, (req, res) => {
@@ -3140,12 +3949,17 @@ async function createServer() {
       description,
       image,
       visible: req.body?.visible !== false,
+      showWhenEmpty: Boolean(req.body?.showWhenEmpty),
       sortOrder: Number(req.body?.sortOrder || db.categories.length + 1),
     };
+    // Clear any stale redirect pointing from the newly created slug
+    if (db.categoryRedirects[rawSlug]) {
+      delete db.categoryRedirects[rawSlug];
+    }
     db.categories.push(created);
-    logAdminActivity(actor, 'Created category', created.name, `/${created.slug}`);
+    logAdminActivity(actor, 'Created category', created.name, `/category/${created.slug}`);
     saveDb(db);
-    res.status(201).json({ category: created });
+    res.status(201).json({ category: { ...created, productCount: 0 } });
   });
 
   api.put('/admin/categories/:id', requireAdmin, (req, res) => {
@@ -3156,15 +3970,62 @@ async function createServer() {
       res.status(404).json({ error: 'Category not found' });
       return;
     }
+    const oldSlug = cat.slug;
+    if (req.body?.slug !== undefined) {
+      const nextSlug = String(req.body.slug)
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+      if (!nextSlug) {
+        res.status(400).json({ error: 'Category slug cannot be empty.' });
+        return;
+      }
+      if (nextSlug !== oldSlug) {
+        if (db.categories.some((c) => c.id !== cat.id && c.slug === nextSlug)) {
+          res.status(409).json({ error: 'Another category already uses this link slug.' });
+          return;
+        }
+        cat.slug = nextSlug;
+        // Record redirect from oldSlug -> nextSlug and update chained redirects
+        db.categoryRedirects[oldSlug] = nextSlug;
+        for (const [k, v] of Object.entries(db.categoryRedirects)) {
+          if (v === oldSlug && k !== nextSlug) {
+            db.categoryRedirects[k] = nextSlug;
+          }
+        }
+        delete db.categoryRedirects[nextSlug];
+        // Update all products referencing oldSlug
+        db.products = db.products.map((p) => {
+          const nextPrimary = p.categorySlug === oldSlug ? nextSlug : p.categorySlug;
+          const nextCats = (p.categories || [p.categorySlug]).map((s) =>
+            s === oldSlug ? nextSlug : s
+          );
+          return { ...p, categorySlug: nextPrimary, categories: Array.from(new Set(nextCats)) };
+        });
+      }
+    }
+
     if (req.body?.name !== undefined) cat.name = String(req.body.name).trim();
     if (req.body?.description !== undefined) cat.description = String(req.body.description).trim();
     if (req.body?.image !== undefined) cat.image = String(req.body.image).trim();
     if (req.body?.visible !== undefined) cat.visible = Boolean(req.body.visible);
+    if (req.body?.showWhenEmpty !== undefined) cat.showWhenEmpty = Boolean(req.body.showWhenEmpty);
     if (req.body?.sortOrder !== undefined) cat.sortOrder = Number(req.body.sortOrder);
 
-    logAdminActivity(actor, 'Updated category', cat.name, cat.visible ? 'Visible' : 'Hidden');
+    logAdminActivity(
+      actor,
+      'Updated category',
+      cat.name,
+      oldSlug !== cat.slug ? `/category/${oldSlug} → /category/${cat.slug}` : cat.visible ? 'Visible' : 'Hidden'
+    );
     saveDb(db);
-    res.json({ category: cat });
+    res.json({
+      category: {
+        ...cat,
+        productCount: db.products.filter((p) => productMatchesCategory(p, cat.slug)).length,
+      },
+    });
   });
 
   api.delete('/admin/categories/:id', requireAdmin, (req, res) => {
@@ -3175,15 +4036,18 @@ async function createServer() {
       res.status(404).json({ error: 'Category not found' });
       return;
     }
-    const count = db.products.filter((p) => p.categorySlug === cat.slug).length;
+    const count = db.products.filter((p) => productMatchesCategory(p, cat.slug)).length;
     if (count > 0) {
       res.status(409).json({
-        error: `Cannot delete "${cat.name}" while ${count} product(s) are assigned to it.`,
+        error: `Cannot delete "${cat.name}" while ${count} product(s) are in this category. Move those products or hide the category instead.`,
       });
       return;
     }
     db.categories = db.categories.filter((c) => c.id !== cat.id);
-    logAdminActivity(actor, 'Deleted category', cat.name, `Removed /${cat.slug}`);
+    for (const [k, v] of Object.entries(db.categoryRedirects)) {
+      if (v === cat.slug || k === cat.slug) delete db.categoryRedirects[k];
+    }
+    logAdminActivity(actor, 'Deleted category', cat.name, `Removed /category/${cat.slug}`);
     saveDb(db);
     res.json({ ok: true });
   });
@@ -3199,15 +4063,23 @@ async function createServer() {
     const productIds = Array.isArray(req.body?.productIds)
       ? req.body.productIds.map(String)
       : [];
+    const mode = req.body?.mode === 'add' ? 'add' : 'move';
     let moved = 0;
     db.products = db.products.map((p) => {
       if (productIds.includes(p.id)) {
         moved += 1;
+        if (mode === 'add') {
+          const existing = Array.isArray(p.categories) && p.categories.length > 0 ? p.categories : [p.categorySlug];
+          return {
+            ...p,
+            categories: existing.includes(cat.slug) ? existing : [...existing, cat.slug],
+          };
+        }
         return { ...p, categorySlug: cat.slug, categories: [cat.slug] };
       }
       return p;
     });
-    logAdminActivity(actor, 'Assigned products', cat.name, `Moved ${moved} product(s)`);
+    logAdminActivity(actor, 'Assigned products', cat.name, `${mode === 'add' ? 'Added' : 'Moved'} ${moved} product(s)`);
     saveDb(db);
     res.json({ moved, categorySlug: cat.slug });
   });
@@ -3721,10 +4593,26 @@ async function createServer() {
   api.post('/admin/discounts', requireOwner, (req, res) => {
     const actor = (req as Request & { adminActor: AdminActor }).adminActor;
     const code = String(req.body?.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
-    const type = req.body?.type === 'fixed' ? 'fixed' : 'percent';
-    const value = Math.max(1, Number(req.body?.value || 0));
+    const type: DiscountCodeRecord['type'] =
+      req.body?.type === 'fixed'
+        ? 'fixed'
+        : req.body?.type === 'free_delivery'
+          ? 'free_delivery'
+          : 'percent';
+    const value = type === 'free_delivery' ? 0 : Math.max(1, Number(req.body?.value || 0));
+    const freeDelivery = Boolean(req.body?.freeDelivery || type === 'free_delivery');
     const minSubtotalNaira = Math.max(0, Number(req.body?.minSubtotalNaira || 0));
-    const label = String(req.body?.label || '').trim() || (type === 'percent' ? `${value}% off` : `₦${value} off`);
+    const startsAt = req.body?.startsAt ? String(req.body.startsAt).trim() : undefined;
+    const endsAt = req.body?.endsAt ? String(req.body.endsAt).trim() : undefined;
+    const maxUses = req.body?.maxUses ? Math.max(1, Number(req.body.maxUses)) : undefined;
+    const oneUsePerCustomer = Boolean(req.body?.oneUsePerCustomer);
+    const defaultLabel =
+      type === 'free_delivery'
+        ? 'Free delivery'
+        : type === 'percent'
+          ? `${value}% off${freeDelivery ? ' + free delivery' : ''}`
+          : `₦${value.toLocaleString('en-NG')} off${freeDelivery ? ' + free delivery' : ''}`;
+    const label = String(req.body?.label || '').trim() || defaultLabel;
 
     if (!code) {
       res.status(400).json({ error: 'Enter a valid promo code.' });
@@ -3738,7 +4626,13 @@ async function createServer() {
       code,
       type,
       value,
+      freeDelivery,
       minSubtotalNaira,
+      startsAt: startsAt || undefined,
+      endsAt: endsAt || undefined,
+      maxUses,
+      oneUsePerCustomer,
+      usedByEmails: [],
       label,
       active: true,
       usesCount: 0,
@@ -3759,6 +4653,15 @@ async function createServer() {
       return;
     }
     if (req.body?.active !== undefined) item.active = Boolean(req.body.active);
+    if (req.body?.freeDelivery !== undefined) item.freeDelivery = Boolean(req.body.freeDelivery);
+    if (req.body?.startsAt !== undefined) item.startsAt = String(req.body.startsAt || '').trim() || undefined;
+    if (req.body?.endsAt !== undefined) item.endsAt = String(req.body.endsAt || '').trim() || undefined;
+    if (req.body?.maxUses !== undefined) {
+      item.maxUses = req.body.maxUses ? Math.max(1, Number(req.body.maxUses)) : undefined;
+    }
+    if (req.body?.oneUsePerCustomer !== undefined) {
+      item.oneUsePerCustomer = Boolean(req.body.oneUsePerCustomer);
+    }
     logAdminActivity(actor, item.active ? 'Enabled discount code' : 'Paused discount code', code, item.label);
     saveDb(db);
     res.json({ discountCode: item });
@@ -3913,8 +4816,51 @@ async function createServer() {
 
   app.use('/api', api);
 
-  app.get('/robots.txt', (_req, res) => {
-    res.type('text/plain').send('User-agent: *\nDisallow: /admin\n');
+  app.get('/sitemap.xml', (req, res) => {
+    const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
+    const host = req.get('x-forwarded-host') || req.get('host') || 'bamsthetics.ng';
+    const baseUrl = `${proto}://${host}`;
+    const visibleCategories = db.categories
+      .filter((c) => c.visible)
+      .filter((c) => {
+        const count = db.products.filter(
+          (p) => p.visible !== false && productMatchesCategory(p, c.slug)
+        ).length;
+        return count > 0 || Boolean(c.showWhenEmpty);
+      });
+    const visibleCatSlugs = new Set(db.categories.filter((c) => c.visible).map((c) => c.slug));
+    const visibleProducts = db.products.filter((p) => {
+      if (p.visible === false) return false;
+      const cats = p.categories && p.categories.length > 0 ? p.categories : [p.categorySlug];
+      return cats.some((slug) => visibleCatSlugs.has(slug));
+    });
+
+    const urls = [
+      `${baseUrl}/`,
+      `${baseUrl}/#/shop`,
+      `${baseUrl}/#/about`,
+      `${baseUrl}/#/delivery`,
+      `${baseUrl}/#/contact`,
+      ...visibleCategories.map((c) => `${baseUrl}/#/category/${c.slug}`),
+      ...visibleProducts.map((p) => `${baseUrl}/#/product/${p.id}`),
+    ];
+
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+      ...urls.map((u) => `  <url><loc>${u.replace(/&/g, '&amp;')}</loc></url>`),
+      '</urlset>',
+    ].join('\n');
+
+    res.type('application/xml').send(xml);
+  });
+
+  app.get('/robots.txt', (req, res) => {
+    const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
+    const host = req.get('x-forwarded-host') || req.get('host') || 'bamsthetics.ng';
+    res.type('text/plain').send(
+      `User-agent: *\nDisallow: /admin\nSitemap: ${proto}://${host}/sitemap.xml\n`
+    );
   });
 
   app.use(['/admin', '/admin/*'], (_req, res, next) => {

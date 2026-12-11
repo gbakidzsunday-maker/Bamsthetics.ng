@@ -33,7 +33,14 @@ import {
 } from './components/ShopPages';
 import { Toast } from './components/Toast';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { CartItem, Product, StoreSettings, apiFetch } from './data/store';
+import {
+  CartItem,
+  Product,
+  StoreSettings,
+  apiFetch,
+  getProductAvailableStock,
+  getProductById,
+} from './data/store';
 
 const CART_STORAGE_KEY = 'bamsthetics_cart_v1';
 
@@ -42,8 +49,16 @@ function getInitialHash(): string {
     return window.location.hash;
   }
   const path = window.location.pathname;
+  const search = window.location.search || '';
   if (path === '/admin' || path === '/admin/login' || path.startsWith('/admin/')) {
     return '#/admin/login';
+  }
+  if (
+    path === '/shop' ||
+    path.startsWith('/category/') ||
+    path.startsWith('/product/')
+  ) {
+    return `#${path}${search}`;
   }
   return '#/';
 }
@@ -55,7 +70,15 @@ function parseHashRoute(rawHash: string): AppRoute {
   const query = new URLSearchParams(queryPart || '');
 
   if (cleaned === '/' || cleaned === '/shop' || cleaned === '') {
-    return { page: 'home', sort: query.get('sort') || undefined };
+    return {
+      page: 'home',
+      isShop: cleaned === '/shop',
+      sort: query.get('sort') || undefined,
+      query: query.get('q') || undefined,
+      minPrice: query.get('minPrice') || undefined,
+      maxPrice: query.get('maxPrice') || undefined,
+      inStock: query.get('inStock') === 'true',
+    };
   }
   if (cleaned === '/about') return { page: 'about' };
   if (cleaned === '/delivery') return { page: 'delivery' };
@@ -89,7 +112,13 @@ function parseHashRoute(rawHash: string): AppRoute {
   }
   if (cleaned.startsWith('/product/')) {
     const productId = cleaned.slice('/product/'.length).trim();
-    if (productId) return { page: 'product', productId };
+    if (productId) {
+      return {
+        page: 'product',
+        productId,
+        orderNumber: query.get('order') || undefined,
+      };
+    }
   }
   if (cleaned.startsWith('/category/')) {
     const slug = cleaned.slice('/category/'.length).trim();
@@ -117,7 +146,7 @@ function loadInitialCart(): CartItem[] {
 }
 
 function StorefrontShell() {
-  const { toastMessage, dismissToast } = useAuth();
+  const { products, toastMessage, dismissToast, showToast } = useAuth();
   const [hash, setHash] = useState<string>(getInitialHash);
   const [cart, setCart] = useState<CartItem[]>(loadInitialCart);
   const [cartOpen, setCartOpen] = useState(false);
@@ -194,24 +223,42 @@ function StorefrontShell() {
   }, []);
 
   const handleAddToCart = useCallback(
-    (product: Product, variant: string, quantity: number) => {
+    (product: Product, variant: string, quantity: number, variantId?: string) => {
+      const available = getProductAvailableStock(product, variantId || variant);
+      if (available <= 0) {
+        showToast('Sorry, this item is sold out.');
+        return;
+      }
+      const cap = Math.min(20, available);
       setCart((prev) => {
         const idx = prev.findIndex(
-          (item) => item.productId === product.id && item.variant === variant
+          (item) =>
+            item.productId === product.id &&
+            (variantId
+              ? item.variantId === variantId
+              : !item.variantId && item.variant === variant)
         );
         if (idx >= 0) {
           const updated = [...prev];
           updated[idx] = {
             ...updated[idx],
-            quantity: Math.min(20, updated[idx].quantity + quantity),
+            quantity: Math.min(cap, updated[idx].quantity + quantity),
           };
           return updated;
         }
-        return [...prev, { productId: product.id, variant, quantity }];
+        return [
+          ...prev,
+          {
+            productId: product.id,
+            variant,
+            variantId,
+            quantity: Math.min(cap, Math.max(1, quantity)),
+          },
+        ];
       });
       setCartPulseTick((t) => t + 1);
     },
-    []
+    [showToast]
   );
 
   const handleBuyAgain = useCallback(
@@ -225,28 +272,48 @@ function StorefrontShell() {
   );
 
   const handleUpdateQty = useCallback(
-    (productId: string, variant: string, delta: number) => {
+    (productId: string, variant: string, delta: number, variantId?: string) => {
+      const prod = getProductById(productId, products);
+      const maxCap = prod
+        ? Math.min(20, Math.max(0, getProductAvailableStock(prod, variantId || variant)))
+        : 20;
+
       setCart((prev) =>
         prev
           .map((item) => {
-            if (item.productId === productId && item.variant === variant) {
-              return { ...item, quantity: item.quantity + delta };
+            const matches =
+              item.productId === productId &&
+              (variantId
+                ? item.variantId === variantId
+                : !item.variantId && item.variant === variant);
+            if (matches) {
+              const nextQty = delta > 0 ? Math.min(maxCap, item.quantity + delta) : item.quantity + delta;
+              return { ...item, quantity: nextQty };
             }
             return item;
           })
           .filter((item) => item.quantity > 0)
       );
     },
-    []
+    [products]
   );
 
-  const handleRemoveItem = useCallback((productId: string, variant: string) => {
-    setCart((prev) =>
-      prev.filter(
-        (item) => !(item.productId === productId && item.variant === variant)
-      )
-    );
-  }, []);
+  const handleRemoveItem = useCallback(
+    (productId: string, variant: string, variantId?: string) => {
+      setCart((prev) =>
+        prev.filter(
+          (item) =>
+            !(
+              item.productId === productId &&
+              (variantId
+                ? item.variantId === variantId
+                : !item.variantId && item.variant === variant)
+            )
+        )
+      );
+    },
+    []
+  );
 
   const handleClearCart = useCallback(() => {
     setCart([]);
@@ -294,11 +361,17 @@ function StorefrontShell() {
             onAddToCart={handleAddToCart}
             scrollToShopSignal={shopScrollTick}
             requestedSort={route.sort}
+            initialQuery={route.query}
+            initialMinPrice={route.minPrice}
+            initialMaxPrice={route.maxPrice}
+            initialInStock={route.inStock}
+            isShop={route.isShop}
           />
         )}
         {route.page === 'product' && (
           <ProductDetailView
             productId={route.productId}
+            initialOrderNumber={route.orderNumber}
             onNavigate={navigate}
             onAddToCart={handleAddToCart}
           />
