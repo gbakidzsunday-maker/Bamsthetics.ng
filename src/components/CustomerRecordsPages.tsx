@@ -170,11 +170,15 @@ export const OrderDetailPage: React.FC<{
   onNavigate: (hash: string) => void;
   onBuyAgain: (items: Array<{ product: Product; variant: string; quantity: number }>) => void;
 }> = ({ orderId, guestToken, onNavigate, onBuyAgain }) => {
-  const { user, orders, products, showToast } = useAuth();
+  const { user, orders, products, showToast, requestOrderCancellation } = useAuth();
   const [fetchedOrder, setFetchedOrder] = useState<OrderRecord | null>(null);
   const [guestEmail, setGuestEmail] = useState('');
   const [lookupError, setLookupError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
 
   const localOrder = orders.find(
     (o) =>
@@ -352,6 +356,27 @@ export const OrderDetailPage: React.FC<{
             <RotateCcw className="w-4 h-4" aria-hidden="true" />
             <span>Buy again</span>
           </button>
+          {['Pending payment', 'Paid', 'Processing'].includes(order.status) &&
+            (user ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setCancelError('');
+                  setCancelOpen((v) => !v);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg border border-[#F5C3D3] bg-[#FFF6F9] hover:border-[#D13069] text-[#9C1F4C] text-sm font-medium cursor-pointer"
+              >
+                <span>Request cancellation</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onNavigate(`#/complaints?order=${order.orderNumber}`)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-lg border border-[#F5C3D3] bg-[#FFF6F9] hover:border-[#D13069] text-[#9C1F4C] text-sm font-medium cursor-pointer"
+              >
+                <span>Request cancellation</span>
+              </button>
+            ))}
           <button
             type="button"
             onClick={() => onNavigate(`#/complaints?order=${order.orderNumber}`)}
@@ -369,6 +394,76 @@ export const OrderDetailPage: React.FC<{
           </button>
         </div>
       </div>
+
+      {cancelOpen && user && (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (cancelling) return;
+            setCancelling(true);
+            setCancelError('');
+            const res = await requestOrderCancellation(
+              order.orderNumber,
+              cancelReason.trim()
+            );
+            setCancelling(false);
+            if (!res.ok || !res.order) {
+              setCancelError(res.error || 'Could not submit cancellation request.');
+              return;
+            }
+            setFetchedOrder(res.order);
+            setCancelOpen(false);
+            setCancelReason('');
+          }}
+          className="bg-[#FFF6F9] border border-[#D13069] rounded-2xl p-5 space-y-3"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="font-display text-lg font-bold text-[#3A1626]">
+                Cancel order #{order.orderNumber}?
+              </h2>
+              <p className="text-xs text-[#7C5666]">
+                Because this order has not shipped yet, you can cancel it now and request your refund.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCancelOpen(false)}
+              className="text-xs font-medium text-[#7C5666] hover:text-[#3A1626] cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+          {cancelError && (
+            <p role="alert" className="text-xs font-medium text-[#9C1F4C]">
+              {cancelError}
+            </p>
+          )}
+          <div>
+            <label
+              htmlFor="cancel-order-reason"
+              className="block text-xs font-medium text-[#3A1626] mb-1"
+            >
+              Reason (optional)
+            </label>
+            <input
+              id="cancel-order-reason"
+              type="text"
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              placeholder="Changed mind, ordered wrong colour, or need to update address"
+              className="w-full px-3.5 py-2 min-h-[42px] rounded-xl bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm text-[#3A1626] focus:border-[#D13069] focus:outline-none"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={cancelling}
+            className="px-5 py-2.5 min-h-[42px] rounded-full bg-[#D13069] hover:bg-[#9C1F4C] text-white text-xs font-medium cursor-pointer disabled:opacity-60"
+          >
+            {cancelling ? 'Cancelling…' : 'Confirm cancellation'}
+          </button>
+        </form>
+      )}
 
       <div className="bg-[#FFF6F9] border border-[#F5C3D3] rounded-2xl p-6 sm:p-8 space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#F5C3D3] pb-5">
