@@ -5,9 +5,13 @@ import { BrandMonogram } from './BrandMark';
 
 interface FooterProps {
   onNavigate: (hash: string) => void;
+  onOpenCookieSettings?: () => void;
 }
 
-export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
+export const Footer: React.FC<FooterProps> = ({
+  onNavigate,
+  onOpenCookieSettings,
+}) => {
   const { user, categories } = useAuth();
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [subscribing, setSubscribing] = useState(false);
@@ -204,6 +208,33 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
             Instagram
           </a>
           <a
+            href="#/terms"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate('#/terms');
+            }}
+            className="hover:text-[#D13069] hover:underline transition-colors"
+          >
+            Terms
+          </a>
+          <a
+            href="#/privacy"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate('#/privacy');
+            }}
+            className="hover:text-[#D13069] hover:underline transition-colors"
+          >
+            Privacy
+          </a>
+          <button
+            type="button"
+            onClick={() => onOpenCookieSettings?.()}
+            className="hover:text-[#D13069] hover:underline transition-colors cursor-pointer"
+          >
+            Cookie settings
+          </button>
+          <a
             href={CONFIG.whatsappUrl}
             target="_blank"
             rel="noreferrer"
@@ -223,4 +254,3 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
     </footer>
   );
 };
-
