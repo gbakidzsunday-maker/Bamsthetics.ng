@@ -462,17 +462,25 @@ export const Header: React.FC<HeaderProps> = ({
               handleNavClick('#/wishlist');
             }}
             aria-label={`Wishlist (${wishlistIds.length} saved)`}
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 min-h-[40px] rounded-full text-sm font-medium text-[#3A1626] hover:text-[#D13069] whitespace-nowrap shrink-0 transition-colors"
+            className="relative inline-flex items-center justify-center gap-1.5 w-10 h-10 sm:w-auto sm:h-auto sm:px-2.5 sm:py-2 sm:min-h-[40px] rounded-full text-sm font-medium text-[#3A1626] hover:text-[#D13069] whitespace-nowrap shrink-0 transition-colors"
           >
             <Heart
-              className={`w-4 h-4 shrink-0 ${
+              className={`w-5 h-5 sm:w-4 sm:h-4 shrink-0 ${
                 wishlistIds.length > 0 ? 'fill-[#D13069] text-[#D13069]' : ''
               }`}
               aria-hidden="true"
             />
-            <span className="tabular-nums text-xs sm:text-sm">
+            <span className="hidden sm:inline tabular-nums text-sm">
               ({wishlistIds.length})
             </span>
+            {wishlistIds.length > 0 && (
+              <span
+                aria-hidden="true"
+                className="sm:hidden absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D13069] text-white text-[10px] font-bold leading-[18px] text-center tabular-nums"
+              >
+                {wishlistIds.length > 99 ? '99+' : wishlistIds.length}
+              </span>
+            )}
           </a>
 
           {user ? (
@@ -543,12 +551,12 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             onClick={onOpenCart}
             aria-label={`Open cart with ${cartCount} item${cartCount === 1 ? '' : 's'}`}
-            className={`inline-flex items-center gap-2 px-4 py-2 min-h-[42px] rounded-full bg-[#D13069] hover:bg-[#9C1F4C] text-white text-sm font-medium whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 min-h-[42px] rounded-full bg-[#D13069] hover:bg-[#9C1F4C] text-white text-sm font-medium whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer ${
               pulsing ? 'animate-cart-pulse' : ''
             }`}
           >
             <ShoppingBag className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Cart</span>
+            <span className="hidden min-[400px]:inline">Cart</span>
             <span className="px-1.5 py-0.5 rounded-full bg-[#FFF6F9] text-[#D13069] text-xs font-bold tabular-nums leading-none">
               {cartCount}
             </span>
