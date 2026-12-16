@@ -89,7 +89,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                 : `Save ${product.name} to wishlist`
             }
             aria-pressed={saved}
-            className="absolute top-2.5 right-2.5 w-10 h-10 rounded-full bg-[#FFF6F9]/95 border border-[#F5C3D3] flex items-center justify-center text-[#3A1626] hover:border-[#D13069] transition-colors cursor-pointer"
+            className="absolute bottom-2.5 right-2.5 z-10 w-10 h-10 rounded-full bg-[#FFF6F9]/95 border border-[#F5C3D3] shadow-sm flex items-center justify-center text-[#3A1626] hover:border-[#D13069] transition-colors cursor-pointer"
           >
             <Heart
               className={`w-4 h-4 ${
