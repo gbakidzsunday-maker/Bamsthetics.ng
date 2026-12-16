@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowDown,
@@ -41,8 +41,10 @@ import {
   TransactionRecord,
   apiFetch,
   formatNaira,
+  uploadAdminImage,
 } from '../data/store';
 import { ProductImage } from './BrandMark';
+import { ImageUploadField } from './ImageUploadField';
 
 export type AdminRole = 'owner' | 'staff';
 
@@ -366,7 +368,9 @@ export const AdminProductsModule: React.FC<{
   const [images, setImages] = useState<string[]>([
     '/src/assets/images/product_blush_tote_1796988962196.jpg',
   ]);
-  const [newImageUrl, setNewImageUrl] = useState('');
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const [photoUploading, setPhotoUploading] = useState(false);
+  const [photoError, setPhotoError] = useState('');
   const [statusNote, setStatusNote] = useState('In Stock');
   const [variantLabel, setVariantLabel] = useState('Colour');
   const [variantRows, setVariantRows] = useState<Array<{ label: string; stock: number }>>([
@@ -486,7 +490,7 @@ export const AdminProductsModule: React.FC<{
     setShortNote('');
     setDescription('');
     setImages(['/src/assets/images/product_blush_tote_1796988962196.jpg']);
-    setNewImageUrl('');
+    setPhotoError('');
     setStatusNote('New Arrival');
     setVariantLabel('Option');
     setVariantRows([{ label: 'Blush Pink', stock: 12 }]);
@@ -519,7 +523,7 @@ export const AdminProductsModule: React.FC<{
         ? p.images
         : [p.image, p.secondaryImage].filter((x): x is string => Boolean(x));
     setImages(imgs.length > 0 ? imgs : ['/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg']);
-    setNewImageUrl('');
+    setPhotoError('');
     setStatusNote(p.statusNote || 'In Stock');
     setVariantLabel(p.variantLabel || 'Option');
     const vars = p.variants && p.variants.length > 0 ? p.variants : ['Standard'];
@@ -556,6 +560,26 @@ export const AdminProductsModule: React.FC<{
     setVisible(p.visible !== false);
     setFormError('');
     setModalOpen(true);
+  };
+
+  const handlePhotoFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    setPhotoUploading(true);
+    setPhotoError('');
+    const failures: string[] = [];
+    for (const file of files) {
+      const res = await uploadAdminImage(file, 'products');
+      if (res.ok && res.data) {
+        const url = res.data.url;
+        setImages((prev) => [...prev, url]);
+      } else {
+        failures.push(res.error ?? `${file.name} could not be uploaded.`);
+      }
+    }
+    setPhotoUploading(false);
+    if (failures.length > 0) setPhotoError(failures.join(' '));
+    if (photoInputRef.current) photoInputRef.current.value = '';
   };
 
   const moveImage = (idx: number, dir: -1 | 1) => {
@@ -1214,16 +1238,12 @@ export const AdminProductsModule: React.FC<{
                     <div className="w-10 h-11 rounded overflow-hidden border border-[#F5C3D3] shrink-0">
                       <ProductImage src={url} alt={`Photo ${idx + 1}`} titleFallback={name || 'Photo'} />
                     </div>
-                    <input
-                      type="text"
-                      value={url}
-                      onChange={(e) =>
-                        setImages((prev) =>
-                          prev.map((item, i) => (i === idx ? e.target.value : item))
-                        )
-                      }
-                      className="flex-1 px-2.5 py-1.5 rounded bg-[#FFF6F9] border border-[#F5C3D3] text-xs text-[#3A1626]"
-                    />
+                    <span
+                      title={url}
+                      className="flex-1 min-w-0 truncate px-2.5 py-1.5 text-xs text-[#7C5666]"
+                    >
+                      {url.split('/').pop() || url}
+                    </span>
                     <button
                       type="button"
                       onClick={() => moveImage(idx, -1)}
@@ -1257,26 +1277,32 @@ export const AdminProductsModule: React.FC<{
                   </div>
                 ))}
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <input
-                  type="text"
-                  value={newImageUrl}
-                  onChange={(e) => setNewImageUrl(e.target.value)}
-                  placeholder="Paste image URL to add another photo"
-                  className="flex-1 px-3 py-1.5 rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-xs text-[#3A1626]"
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => void handlePhotoFiles(e.target.files)}
                 />
                 <button
                   type="button"
-                  onClick={() => {
-                    if (!newImageUrl.trim()) return;
-                    setImages((prev) => [...prev, newImageUrl.trim()]);
-                    setNewImageUrl('');
-                  }}
-                  className="px-3 py-1.5 rounded-lg border border-[#F5C3D3] bg-[#FCE7EE] text-xs font-medium text-[#3A1626] cursor-pointer"
+                  disabled={photoUploading}
+                  onClick={() => photoInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#F5C3D3] bg-[#FCE7EE] text-xs font-medium text-[#3A1626] disabled:opacity-60 cursor-pointer"
                 >
-                  Add photo
+                  {photoUploading ? 'Uploading…' : 'Upload photos'}
                 </button>
+                <span className="text-[11px] text-[#7C5666]">
+                  JPG, PNG or WebP, up to 5 MB each
+                </span>
               </div>
+              {photoError && (
+                <p role="alert" className="text-xs text-[#9C1F4C]">
+                  {photoError}
+                </p>
+              )}
             </div>
 
             {/* Variants + Per-option Stock or Multi-group Matrix */}
@@ -1477,19 +1503,20 @@ export const AdminProductsModule: React.FC<{
                             title="Optional variant price"
                             className="col-span-3 px-2 py-1 rounded bg-[#FCE7EE]/45 border border-[#F5C3D3]"
                           />
-                          <input
-                            type="text"
-                            value={ov.image || ''}
-                            onChange={(e) =>
-                              setOptionVariants((prev) =>
-                                prev.map((row, i) =>
-                                  i === idx ? { ...row, image: e.target.value } : row
+                          <div className="col-span-3">
+                            <ImageUploadField
+                              compact
+                              folder="variants"
+                              value={ov.image || ''}
+                              onChange={(url) =>
+                                setOptionVariants((prev) =>
+                                  prev.map((row, i) =>
+                                    i === idx ? { ...row, image: url } : row
+                                  )
                                 )
-                              )
-                            }
-                            placeholder="Photo URL (opt)"
-                            className="col-span-3 px-2 py-1 rounded bg-[#FCE7EE]/45 border border-[#F5C3D3]"
-                          />
+                              }
+                            />
+                          </div>
                         </div>
                       ))}
                     </div>
