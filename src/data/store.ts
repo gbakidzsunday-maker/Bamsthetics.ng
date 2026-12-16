@@ -446,7 +446,7 @@ export async function apiFetch<T>(
   const { timeoutMs = 15000, suppressSessionEvent = false, ...fetchInit } = init;
   const headers = new Headers(fetchInit.headers);
   headers.set('X-Requested-With', 'XMLHttpRequest');
-  if (fetchInit.body && !headers.has('Content-Type')) {
+  if (typeof fetchInit.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 
@@ -534,6 +534,36 @@ export async function apiFetch<T>(
   } finally {
     if (timeoutHandle) clearTimeout(timeoutHandle);
   }
+}
+
+export const IMAGE_UPLOAD_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+export const IMAGE_UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Uploads one image from the admin area to the backend, which stores it in
+ * Supabase Storage and returns its public URL as `data.url`.
+ */
+export async function uploadAdminImage(
+  file: File,
+  folder: 'products' | 'categories' | 'variants'
+): Promise<{ ok: boolean; data?: { url: string }; error?: string }> {
+  if (!IMAGE_UPLOAD_TYPES.includes(file.type)) {
+    return { ok: false, error: 'Only JPG, PNG or WebP images are allowed.' };
+  }
+  if (file.size > IMAGE_UPLOAD_MAX_BYTES) {
+    return { ok: false, error: `${file.name} is larger than 5 MB.` };
+  }
+  const form = new FormData();
+  form.append('file', file);
+  form.append('folder', folder);
+  const res = await apiFetch<{ url: string }>('/admin/uploads/images', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok || !res.data?.url) {
+    return { ok: false, error: res.error ?? 'Upload failed. Please try again.' };
+  }
+  return { ok: true, data: { url: res.data.url } };
 }
 
 export const CATEGORIES: Category[] = [
