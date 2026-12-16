@@ -28,6 +28,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { Category, apiFetch } from '../data/store';
 import { BrandMonogram } from './BrandMark';
+import { ImageUploadField } from './ImageUploadField';
 import {
   AdminActivityModule,
   AdminComplaintsModule,
@@ -886,19 +887,11 @@ export const AdminDashboard: React.FC<{
                     />
                   </div>
                   <div className="md:col-span-4">
-                    <label
-                      htmlFor="new-cat-image"
-                      className="block text-xs font-medium text-[#3A1626] mb-1"
-                    >
-                      Photo URL (optional)
-                    </label>
-                    <input
-                      id="new-cat-image"
-                      type="text"
+                    <ImageUploadField
+                      label="Photo (optional)"
+                      folder="categories"
                       value={newCatImage}
-                      onChange={(e) => setNewCatImage(e.target.value)}
-                      placeholder="/src/assets/images/..."
-                      className="w-full px-3.5 py-2 min-h-[42px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm text-[#3A1626]"
+                      onChange={setNewCatImage}
                     />
                   </div>
                 </div>
@@ -1019,19 +1012,16 @@ export const AdminDashboard: React.FC<{
                           />
                         </div>
                         <div className="md:col-span-3">
-                          <label className="block text-[11px] text-[#7C5666] mb-1">
-                            Photo URL
-                          </label>
-                          <input
-                            type="text"
+                          <ImageUploadField
+                            label="Photo"
+                            folder="categories"
                             value={draft.image}
-                            onChange={(e) =>
+                            onChange={(url) =>
                               setCatEdits((prev) => ({
                                 ...prev,
-                                [key]: { ...draft, image: e.target.value },
+                                [key]: { ...draft, image: url },
                               }))
                             }
-                            className="w-full px-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm text-[#3A1626]"
                           />
                         </div>
                       </div>
