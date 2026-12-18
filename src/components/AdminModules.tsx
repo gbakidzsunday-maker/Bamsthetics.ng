@@ -1735,7 +1735,7 @@ export const AdminOrdersModule: React.FC<{
     const res = await apiFetch<{ order: OrderRecord }>(
       `/admin/orders/${encodeURIComponent(statusModalOrder.orderNumber)}/status`,
       {
-        method: 'PUT',
+        method: 'POST',
         body: JSON.stringify({
           status: targetStatus,
           courier: courier.trim(),
