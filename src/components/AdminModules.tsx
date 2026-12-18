@@ -1741,7 +1741,7 @@ export const AdminOrdersModule: React.FC<{
           courier: courier.trim(),
           trackingNote: trackingNote.trim(),
           reason: reason.trim(),
-          message: customerMessage.trim(),
+          publicMessage: customerMessage.trim(),
           sendEmail,
         }),
       }
