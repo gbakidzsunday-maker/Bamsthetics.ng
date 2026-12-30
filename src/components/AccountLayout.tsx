@@ -266,7 +266,7 @@ export const AccountOverviewPage: React.FC<{
                     Order #{order.orderNumber}
                   </a>
                   <p className="text-xs text-[#7C5666]">
-                    Paystack Ref: {order.reference} ·{' '}
+                    Flutterwave Ref: {order.reference} ·{' '}
                     {new Date(order.createdAt).toLocaleDateString('en-NG')}
                   </p>
                 </div>
