@@ -272,7 +272,7 @@ function StorefrontShell() {
     } else if (route.page === 'delivery') {
       title = 'Delivery & Returns';
       description =
-        'Abeokuta pickup, Ogun & Lagos rider dispatch, interstate delivery fees, returns, and Paystack processing fees.';
+        'Abeokuta pickup, Ogun & Lagos rider dispatch, interstate delivery fees, returns, and Flutterwave processing fees.';
       canonicalPath = '/delivery';
     } else if (route.page === 'contact') {
       title = 'Contact Us';
@@ -282,7 +282,7 @@ function StorefrontShell() {
     } else if (route.page === 'terms') {
       title = 'Terms of Use';
       description =
-        'Terms covering ordering, Paystack processing fees, delivery, cancellations, returns, and complaints at Bamsthetics.ng.';
+        'Terms covering ordering, Flutterwave processing fees, delivery, cancellations, returns, and complaints at Bamsthetics.ng.';
       canonicalPath = '/terms';
     } else if (route.page === 'privacy') {
       title = 'Privacy Policy';
