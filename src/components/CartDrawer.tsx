@@ -36,29 +36,33 @@ import { ProductImage } from './BrandMark';
 
 declare global {
   interface Window {
-    PaystackPop?: {
-      setup: (options: {
-        key: string;
-        email: string;
-        amount: number;
-        currency?: string;
-        ref: string;
-        metadata?: Record<string, unknown>;
-        callback: (response: { reference: string }) => void;
-        onClose: () => void;
-      }) => { openIframe: () => void };
-    };
+    FlutterwaveCheckout?: (options: {
+      public_key: string;
+      tx_ref: string;
+      amount: number;
+      currency: string;
+      payment_options: string;
+      customer: { email: string; name: string; phonenumber: string };
+      customizations: { title: string; description: string };
+      meta?: Record<string, unknown>;
+      callback: (response: {
+        status: string;
+        transaction_id?: number | string;
+        tx_ref?: string;
+      }) => void;
+      onclose: () => void;
+    }) => void;
   }
 }
 
-function loadPaystackInlineScript(): Promise<void> {
-  if (typeof window !== 'undefined' && window.PaystackPop) {
+function loadFlutterwaveInlineScript(): Promise<void> {
+  if (typeof window !== 'undefined' && window.FlutterwaveCheckout) {
     return Promise.resolve();
   }
   return new Promise((resolve, reject) => {
-    const existing = document.getElementById('paystack-inline-js') as HTMLScriptElement | null;
+    const existing = document.getElementById('flutterwave-inline-js') as HTMLScriptElement | null;
     if (existing) {
-      if (window.PaystackPop) {
+      if (window.FlutterwaveCheckout) {
         resolve();
         return;
       }
@@ -67,8 +71,8 @@ function loadPaystackInlineScript(): Promise<void> {
       return;
     }
     const script = document.createElement('script');
-    script.id = 'paystack-inline-js';
-    script.src = 'https://js.paystack.co/v1/inline.js';
+    script.id = 'flutterwave-inline-js';
+    script.src = 'https://checkout.flutterwave.com/v3.js';
     script.async = true;
     script.onload = () => resolve();
     script.onerror = () => {
@@ -209,7 +213,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const streetRef = useRef<HTMLInputElement>(null);
   const cityRef = useRef<HTMLInputElement>(null);
 
-  // Paystack checkout channel & loading state
+  // Flutterwave checkout channel & loading state
   const [pendingDraft, setPendingDraft] = useState<PendingCheckoutDraft | null>(null);
   const [payChannel, setPayChannel] = useState<'Card' | 'Bank Transfer' | 'USSD'>(
     'Card'
@@ -625,7 +629,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       markInvalid(
         'email',
-        'Enter a valid email address for your Paystack receipt.',
+        'Enter a valid email address for your Flutterwave receipt.',
         emailRef
       );
     }
@@ -789,7 +793,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       discountCode: appliedPromo?.code,
     };
 
-    // Reserve stock & validate server totals/discount before launching Paystack (10.2 & 10.6)
+    // Reserve stock & validate server totals/discount before launching Flutterwave (10.2 & 10.6)
     setOpeningPaystack(true);
     const valRes = await validateCheckout({
       reference,
@@ -818,7 +822,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       .map((i) => `${i.quantity}x ${i.product.name} (${i.variant})`)
       .join(', ');
 
-    const paystackMetadata = {
+    const paymentMetadata = {
       brand: CONFIG.brandName,
       order_summary: itemsSummary,
       delivery_zone: activeDeliveryZone.name,
@@ -866,13 +870,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       ],
     };
 
-    const publicKey = CONFIG.paystackPublicKey;
-    if (
-      publicKey &&
-      (publicKey.startsWith('pk_live_') || publicKey.startsWith('pk_test_'))
-    ) {
+    const publicKey = CONFIG.flutterwavePublicKey;
+    if (publicKey && publicKey.startsWith('FLWPUBK')) {
       try {
-        await loadPaystackInlineScript();
+        await loadFlutterwaveInlineScript();
       } catch {
         setOpeningPaystack(false);
         setPaystackLoadError(true);
@@ -882,7 +883,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         return;
       }
 
-      if (!window.PaystackPop) {
+      if (!window.FlutterwaveCheckout) {
         setOpeningPaystack(false);
         setPaystackLoadError(true);
         setErrorMsg(
@@ -891,32 +892,51 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         return;
       }
 
+      // Flutterwave can report a payment through the callback and then close the popup.
+      // `settled` stops a completed payment from also being recorded as abandoned.
+      let settled = false;
       try {
-        const handler = window.PaystackPop.setup({
-          key: publicKey,
-          email: checkoutPayload.email,
-          amount: Math.round(verifiedTotalNaira * 100),
+        window.FlutterwaveCheckout({
+          public_key: publicKey,
+          tx_ref: checkoutPayload.reference,
+          amount: verifiedTotalNaira,
           currency: 'NGN',
-          ref: checkoutPayload.reference,
-          metadata: paystackMetadata,
+          payment_options: 'card,banktransfer,ussd',
+          customer: {
+            email: checkoutPayload.email,
+            name: customerName.trim(),
+            phonenumber: finalRecipientPhone,
+          },
+          customizations: {
+            title: CONFIG.brandName,
+            description: `Order from ${CONFIG.brandName}`,
+          },
+          meta: paymentMetadata,
           callback: (response) => {
+            settled = true;
             setOpeningPaystack(false);
             setProcessingPay(true);
+            const reference = response.tx_ref || checkoutPayload.reference;
+            const transactionId = response.transaction_id
+              ? String(response.transaction_id)
+              : '';
+            // The server confirms the payment with Flutterwave before it creates the order.
             void verifyCheckoutOrder({
               ...checkoutPayload,
-              reference: response.reference || checkoutPayload.reference,
+              reference,
+              transactionId,
               payChannel: 'Card',
             }).then((res) => {
               setProcessingPay(false);
               if (!res.ok || !res.order) {
                 void recordFailedTransaction({
-                  reference: response.reference || checkoutPayload.reference,
+                  reference,
                   email: checkoutPayload.email,
                   amountNaira: verifiedTotalNaira,
                   reason: res.error || 'Verification failed',
                 });
                 setErrorMsg(
-                  res.error ?? 'Paystack payment could not be verified.'
+                  res.error ?? 'Flutterwave payment could not be verified.'
                 );
                 return;
               }
@@ -936,7 +956,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               setView('success');
             });
           },
-          onClose: () => {
+          onclose: () => {
+            if (settled) return;
             setOpeningPaystack(false);
             void recordAbandonedTransaction({
               reference: checkoutPayload.reference,
@@ -946,16 +967,15 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             setErrorMsg('Payment not completed. Your cart is still saved.');
           },
         });
-        handler.openIframe();
       } catch {
         setOpeningPaystack(false);
         void recordFailedTransaction({
           reference: checkoutPayload.reference,
           email: checkoutPayload.email,
           amountNaira: verifiedTotalNaira,
-          reason: 'Failed to launch Paystack iframe',
+          reason: 'Failed to launch Flutterwave checkout',
         });
-        setErrorMsg('Could not open Paystack checkout. Please try again.');
+        setErrorMsg('Could not open Flutterwave checkout. Please try again.');
       }
       return;
     }
@@ -980,8 +1000,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     }
     setErrorMsg('');
     setProcessingPay(true);
+    // No Flutterwave transaction exists on this path, so the server refuses it.
     const res = await verifyCheckoutOrder({
       ...pendingDraft.payload,
+      reference: pendingDraft.reference,
+      transactionId: '',
       payChannel,
     });
     setProcessingPay(false);
@@ -1029,7 +1052,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       className="fixed inset-0 z-50 flex justify-end"
       role="dialog"
       aria-modal="true"
-      aria-label="Shopping cart and Paystack checkout"
+      aria-label="Shopping cart and Flutterwave checkout"
     >
       <div
         className="fixed inset-0 bg-[#3A1626]/40 backdrop-blur-[1px] transition-opacity duration-[250ms]"
@@ -1055,7 +1078,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               {view === 'cart' &&
                 `Your Cart (${detailedItems.reduce((s, i) => s + i.quantity, 0)})`}
               {view === 'checkout' && 'Checkout Details'}
-              {view === 'paystack-modal' && 'Paystack Checkout'}
+              {view === 'paystack-modal' && 'Flutterwave Checkout'}
               {view === 'success' && 'Payment Received'}
             </h2>
           </div>
@@ -1926,7 +1949,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             </form>
           )}
 
-          {/* VIEW 2B: PAYSTACK INLINE PREVIEW CHECKOUT */}
+          {/* VIEW 2B: FLUTTERWAVE PREVIEW CHECKOUT */}
           {view === 'paystack-modal' && pendingDraft && (
             <div className="space-y-5">
               {errorMsg && (
@@ -1961,7 +1984,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
               <div className="space-y-2">
                 <p className="text-sm font-medium text-[#3A1626]">
-                  Choose Paystack payment method
+                  Choose Flutterwave payment method
                 </p>
                 <div className="grid grid-cols-3 gap-2">
                   {(
@@ -1991,12 +2014,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               <div className="bg-[#FCE7EE]/50 border border-[#F5C3D3] rounded-xl p-4 space-y-2 text-sm">
                 {payChannel === 'Card' && (
                   <p className="text-[#3A1626]">
-                    Pay securely with Visa, Mastercard, or Verve via Paystack.
+                    Pay securely with Visa, Mastercard, or Verve via Flutterwave.
                   </p>
                 )}
                 {payChannel === 'Bank Transfer' && (
                   <p className="text-[#3A1626]">
-                    Instant Nigerian bank transfer to a single-use Paystack checkout account.
+                    Instant Nigerian bank transfer to a single-use Flutterwave checkout account.
                   </p>
                 )}
                 {payChannel === 'USSD' && (
@@ -2213,12 +2236,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 {!isOnline
                   ? 'Offline — connect to pay'
                   : openingPaystack || processingPay
-                    ? 'Opening Paystack…'
-                    : `Pay ${formatNaira(totalNaira)} with Paystack`}
+                    ? 'Opening Flutterwave…'
+                    : `Pay ${formatNaira(totalNaira)} with Flutterwave`}
               </span>
             </button>
             <p className="text-[11px] text-center text-[#7C5666]">
-              Card, Bank Transfer & USSD · Secured by Paystack
+              Card, Bank Transfer & USSD · Secured by Flutterwave
             </p>
             <p className="text-[11px] text-center text-[#7C5666]">
               By continuing you agree to our{' '}
@@ -2261,12 +2284,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               {!isOnline
                 ? 'Offline — connect to pay'
                 : processingPay
-                  ? 'Opening Paystack…'
+                  ? 'Opening Flutterwave…'
                   : `Authorize ${formatNaira(pendingDraft.totalNaira)} (${payChannel})`}
             </button>
-            {!CONFIG.paystackPublicKey && (
+            {!CONFIG.flutterwavePublicKey && (
               <p className="text-[11px] text-center text-[#7C5666]">
-                Payments are not set up yet. Add your Paystack public key in settings.
+                Payments are not set up yet. Add your Flutterwave public key in settings.
               </p>
             )}
           </div>
