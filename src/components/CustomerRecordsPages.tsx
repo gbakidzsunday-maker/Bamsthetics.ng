@@ -135,7 +135,7 @@ export const OrdersListPage: React.FC<{
                       dateStyle: 'medium',
                       timeStyle: 'short',
                     })}{' '}
-                    · {totalItems} item{totalItems === 1 ? '' : 's'} · Paystack Ref:{' '}
+                    · {totalItems} item{totalItems === 1 ? '' : 's'} · Flutterwave Ref:{' '}
                     {order.reference}
                   </p>
                 </div>
@@ -479,7 +479,7 @@ export const OrderDetailPage: React.FC<{
               Order #{order.orderNumber}
             </h1>
             <p className="text-xs text-[#7C5666] mt-1">
-              Paystack Reference: <strong className="text-[#3A1626]">{order.reference}</strong>
+              Flutterwave Reference: <strong className="text-[#3A1626]">{order.reference}</strong>
             </p>
           </div>
           <span
@@ -850,7 +850,7 @@ export const TransactionsPage: React.FC<{
       activeSection="transactions"
       onNavigate={onNavigate}
       title="Transaction History"
-      subtitle="Server-verified Paystack payments and refunds."
+      subtitle="Server-verified Flutterwave payments and refunds."
     >
       <div className="flex flex-wrap gap-3">
         <select
@@ -885,7 +885,7 @@ export const TransactionsPage: React.FC<{
       {filtered.length === 0 ? (
         <div className="bg-[#FFF6F9] border border-[#F5C3D3] rounded-xl p-10 text-center space-y-3">
           <p className="text-sm text-[#7C5666]">
-            No Paystack transactions match your filter yet.
+            No Flutterwave transactions match your filter yet.
           </p>
         </div>
       ) : (
@@ -895,7 +895,7 @@ export const TransactionsPage: React.FC<{
               <thead>
                 <tr className="border-b border-[#F5C3D3] text-xs text-[#7C5666]">
                   <th className="py-3.5 px-4 font-medium">Date</th>
-                  <th className="py-3.5 px-4 font-medium">Paystack Reference</th>
+                  <th className="py-3.5 px-4 font-medium">Flutterwave Reference</th>
                   <th className="py-3.5 px-4 font-medium">Order</th>
                   <th className="py-3.5 px-4 font-medium">Method</th>
                   <th className="py-3.5 px-4 font-medium text-right">Amount</th>
@@ -1007,7 +1007,7 @@ export const TransactionsPage: React.FC<{
 
             <div className="space-y-2 text-sm border-t border-b border-[#F5C3D3] py-4">
               <div className="flex justify-between">
-                <span className="text-[#7C5666]">Paystack Reference</span>
+                <span className="text-[#7C5666]">Flutterwave Reference</span>
                 <span className="font-medium text-[#3A1626]">
                   {selectedTx.reference}
                 </span>
@@ -1167,7 +1167,7 @@ export const ComplaintsPage: React.FC<{
     e.preventDefault();
     if (!orderNumber.trim()) {
       setErrorMsg(
-        'Error: Select or enter the related order number or Paystack reference.'
+        'Error: Select or enter the related order number or Flutterwave reference.'
       );
       return;
     }
@@ -1287,7 +1287,7 @@ export const ComplaintsPage: React.FC<{
               >
                 {user && orders.length > 0
                   ? 'Related order'
-                  : 'Order number or Paystack reference'}
+                  : 'Order number or Flutterwave reference'}
               </label>
               {user && orders.length > 0 ? (
                 <select
@@ -1577,7 +1577,7 @@ export const ComplaintsPage: React.FC<{
           Help & Complaints
         </h1>
         <p className="text-sm text-[#7C5666]">
-          Guests can report a problem using their order number or Paystack reference.
+          Guests can report a problem using their order number or Flutterwave reference.
         </p>
       </div>
       {bodyContent}
