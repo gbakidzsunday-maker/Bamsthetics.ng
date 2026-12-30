@@ -1923,7 +1923,7 @@ export const AdminOrdersModule: React.FC<{
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search #order, name, phone, email, Paystack ref"
+              placeholder="Search #order, name, phone, email, Flutterwave ref"
               className="w-full pl-9 pr-3 py-2 min-h-[40px] rounded-lg bg-[#FCE7EE]/45 border border-[#F5C3D3] text-sm text-[#3A1626]"
             />
           </div>
@@ -2204,7 +2204,7 @@ export const AdminOrdersModule: React.FC<{
                   Order #{activeOrder.orderNumber}
                 </h3>
                 <p className="text-xs text-[#7C5666]">
-                  Paystack Ref: {activeOrder.reference} · {activeOrder.channel}
+                  Flutterwave Ref: {activeOrder.reference} · {activeOrder.channel}
                 </p>
               </div>
               <button
@@ -2691,7 +2691,7 @@ export const AdminTransactionsModule: React.FC<{
     const reasonText = refundReason.trim() || 'Store refund';
     setRefundTarget(null);
     askConfirm({
-      title: 'Confirm Paystack refund',
+      title: 'Confirm Flutterwave refund',
       message: `Refund ${formatNaira(amt)} to the customer's card? This cannot be undone.`,
       confirmLabel: `Refund ${formatNaira(amt)}`,
       danger: true,
@@ -2720,7 +2720,7 @@ export const AdminTransactionsModule: React.FC<{
           Transactions ({txs.length})
         </h2>
         <p className="text-sm text-[#7C5666]">
-          Paystack payments and refunds. {role !== 'owner' ? 'Refunds require owner access.' : ''}
+          Flutterwave payments and refunds. {role !== 'owner' ? 'Refunds require owner access.' : ''}
         </p>
       </div>
 
@@ -2787,7 +2787,7 @@ export const AdminTransactionsModule: React.FC<{
             className="w-full max-w-[440px] bg-[#FFF6F9] border border-[#F5C3D3] rounded-2xl p-6 space-y-4"
           >
             <h3 className="font-display text-xl font-bold text-[#3A1626]">
-              Issue Paystack refund
+              Issue Flutterwave refund
             </h3>
             <p className="text-xs text-[#7C5666]">
               Order #{refundTarget.orderNumber} · Max refundable{' '}
@@ -3783,7 +3783,7 @@ export const AdminSettingsModule: React.FC<{
 
       <div className="bg-[#FFF6F9] border border-[#F5C3D3] rounded-xl p-5 space-y-4">
         <h3 className="font-display text-lg font-bold text-[#3A1626]">
-          Paystack fee, stock threshold & analytics
+          Flutterwave fee, stock threshold & analytics
         </h3>
         <label className="inline-flex items-center gap-2 text-sm text-[#3A1626] cursor-pointer">
           <input
@@ -3794,7 +3794,7 @@ export const AdminSettingsModule: React.FC<{
             }
             className="accent-[#D13069]"
           />
-          <span>Customer pays Paystack processing fee at checkout</span>
+          <span>Customer pays Flutterwave processing fee at checkout</span>
         </label>
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
           <div>
