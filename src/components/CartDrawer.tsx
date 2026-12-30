@@ -402,14 +402,18 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     return { type: 'delivery', address: { street, landmark, city, state: stateName } };
   }, [user, selectedAddressChoice, guestDeliveryType, street, landmark, city, stateName]);
 
+  // Lines whose product has not loaded (for example right after a reload) are left out of
+  // server calls. They stay visible in the cart as "No longer available".
   const quoteItems = useMemo(
     () =>
-      detailedItems.map((d) => ({
-        productId: d.product.id,
-        variant: d.variant,
-        variantId: d.variantId,
-        quantity: d.quantity,
-      })),
+      detailedItems
+        .filter((d) => !d.missingProduct)
+        .map((d) => ({
+          productId: d.product.id,
+          variant: d.variant,
+          variantId: d.variantId,
+          quantity: d.quantity,
+        })),
     [detailedItems]
   );
 
@@ -474,7 +478,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const paystackFeeNaira = quote ? quote.paystackFeeNaira : localPaystackFeeNaira;
   const totalNaira = quote ? quote.totalNaira : localTotalNaira;
   const localWeightGrams = detailedItems.reduce(
-    (sum, d) => sum + (d.product.weightGrams ?? DEFAULT_PRODUCT_WEIGHT_GRAMS) * d.quantity,
+    (sum, d) => sum + (d.product?.weightGrams ?? DEFAULT_PRODUCT_WEIGHT_GRAMS) * d.quantity,
     0
   );
   const totalWeightGrams = quote?.deliveryWeightGrams ?? localWeightGrams;
@@ -776,12 +780,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
     const checkoutPayload = {
       reference,
-      items: detailedItems.map((d) => ({
-        productId: d.product.id,
-        variant: d.variant,
-        variantId: d.variantId,
-        quantity: d.quantity,
-      })),
+      items: detailedItems
+        .filter((d) => !d.missingProduct)
+        .map((d) => ({
+          productId: d.product.id,
+          variant: d.variant,
+          variantId: d.variantId,
+          quantity: d.quantity,
+        })),
       customerName: customerName.trim(),
       email: email.trim(),
       phone: phone.trim(),
@@ -819,6 +825,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     const verifiedPaystackFeeNaira = valRes.data.paystackFeeNaira;
 
     const itemsSummary = detailedItems
+      .filter((i) => !i.missingProduct)
       .map((i) => `${i.quantity}x ${i.product.name} (${i.variant})`)
       .join(', ');
 
