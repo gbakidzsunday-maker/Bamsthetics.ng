@@ -8,7 +8,7 @@ export interface PageSeoInput {
 }
 
 const DEFAULT_DESCRIPTION =
-  'Curated cute bags, insulated tumblers, mini books, vanity purses, and accessories from Abeokuta, Ogun State. Checkout securely with Paystack across Nigeria.';
+  'Curated cute bags, insulated tumblers, mini books, vanity purses, and accessories from Abeokuta, Ogun State. Checkout securely with Flutterwave across Nigeria.';
 
 function upsertMeta(attr: 'name' | 'property', key: string, content: string): void {
   if (typeof document === 'undefined') return;
