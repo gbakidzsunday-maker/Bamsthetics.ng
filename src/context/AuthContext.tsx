@@ -7,13 +7,11 @@ import React, {
   useState,
 } from 'react';
 import {
-  CATEGORIES,
   Category,
   ComplaintRecord,
   CustomerAccount,
   HomeAddress,
   OrderRecord,
-  PRODUCTS,
   Product,
   SavedAddress,
   StoreSettings,
@@ -139,6 +137,7 @@ interface AuthContextValue {
   }>;
   verifyCheckoutOrder: (payload: {
     reference: string;
+    transactionId: string;
     items: Array<{ productId: string; variant: string; variantId?: string; quantity: number }>;
     customerName: string;
     email: string;
@@ -215,8 +214,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
 }) => {
   const [user, setUser] = useState<CustomerAccount | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [categories, setCategories] = useState<Category[]>(CATEGORIES);
-  const [products, setProducts] = useState<Product[]>(PRODUCTS);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
   const [storeSettings, setStoreSettings] = useState<Partial<StoreSettings> | null>(
     null
   );
@@ -695,6 +694,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const verifyCheckoutOrder = useCallback(
     async (payload: {
       reference: string;
+      transactionId: string;
       items: Array<{ productId: string; variant: string; variantId?: string; quantity: number }>;
       customerName: string;
       email: string;
