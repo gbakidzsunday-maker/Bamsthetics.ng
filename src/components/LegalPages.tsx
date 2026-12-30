@@ -65,19 +65,19 @@ export const TermsView: React.FC<LegalPageProps> = ({ onNavigate }) => {
             2. Prices, availability & order acceptance
           </h2>
           <p>
-            All prices are shown in Nigerian Naira (₦). Stock is updated in real time and temporarily held for 15 minutes when you begin checkout. An order is accepted once payment succeeds through Paystack and you receive your order reference. If an item sells out unexpectedly before packing, we will notify you immediately and issue a full refund or offer an exchange.
+            All prices are shown in Nigerian Naira (₦). Stock is updated in real time and temporarily held for 15 minutes when you begin checkout. An order is accepted once payment succeeds through Flutterwave and you receive your order reference. If an item sells out unexpectedly before packing, we will notify you immediately and issue a full refund or offer an exchange.
           </p>
         </section>
 
         <section className="bg-[#FFF6F9] border border-[#F5C3D3] rounded-2xl p-6 space-y-2">
           <h2 className="font-display text-xl font-bold text-[#9C1F4C]">
-            3. Paystack payment & processing fee
+            3. Flutterwave payment & processing fee
           </h2>
           <p>
-            Online payments are processed exclusively through Paystack (Card, Bank Transfer, and USSD).{' '}
+            Online payments are processed exclusively through Flutterwave (Card, Bank Transfer, and USSD).{' '}
             {storeSettings?.customerPaysFee === false
               ? 'Processing fees are covered by the store.'
-              : `Customers pay Paystack’s local processing fee (${feePct}% + ₦${feeFlat}, waived flat fee under ₦${feeWaiver.toLocaleString('en-NG')}, capped at ₦${feeCap.toLocaleString('en-NG')}), shown as its own line before you pay.`}
+              : `Customers pay Flutterwave’s local processing fee (${feePct}% + ₦${feeFlat}, waived flat fee under ₦${feeWaiver.toLocaleString('en-NG')}, capped at ₦${feeCap.toLocaleString('en-NG')}), shown as its own line before you pay.`}
           </p>
         </section>
 
@@ -90,7 +90,7 @@ export const TermsView: React.FC<LegalPageProps> = ({ onNavigate }) => {
           </p>
           <p className="text-xs sm:text-sm text-[#7C5666]">
             <strong>Non-returnable items:</strong> {nonReturnable}.{' '}
-            <strong>Refunds:</strong> {refundFeePolicy} Approved refunds are sent back via Paystack within {refundDays} business days.{' '}
+            <strong>Refunds:</strong> {refundFeePolicy} Approved refunds are sent back via Flutterwave within {refundDays} business days.{' '}
             <a
               href="#/delivery"
               onClick={(e) => {
@@ -183,7 +183,7 @@ export const PrivacyView: React.FC<LegalPageProps> = ({ onNavigate }) => {
             1. What information we collect
           </h2>
           <p>
-            When you shop or create an account, we collect your name, email address, Nigerian phone number, delivery addresses, order and Paystack payment references (never your raw card number or PIN), newsletter preferences, and any photos or notes you upload in a product review or complaint.
+            When you shop or create an account, we collect your name, email address, Nigerian phone number, delivery addresses, order and Flutterwave payment references (never your raw card number or PIN), newsletter preferences, and any photos or notes you upload in a product review or complaint.
           </p>
         </section>
 
@@ -192,7 +192,7 @@ export const PrivacyView: React.FC<LegalPageProps> = ({ onNavigate }) => {
             2. Why we collect it
           </h2>
           <p>
-            We use your information strictly to process and verify Paystack payments, pack and deliver your orders, send order status emails, respond to help requests, save your wishlist and addresses if you choose to register, and (only if you accept cookies) measure store traffic.
+            We use your information strictly to process and verify Flutterwave payments, pack and deliver your orders, send order status emails, respond to help requests, save your wishlist and addresses if you choose to register, and (only if you accept cookies) measure store traffic.
           </p>
         </section>
 
@@ -201,7 +201,7 @@ export const PrivacyView: React.FC<LegalPageProps> = ({ onNavigate }) => {
             3. Who helps process your data
           </h2>
           <p>
-            We share only the minimum details needed with trusted providers: <strong>Paystack</strong> (to process payments securely), our <strong>hosting and email providers</strong> (to run the website and send receipts), <strong>local couriers</strong> (your recipient name, phone, and address to deliver packages), and <strong>Google Analytics / Meta Pixel</strong> only when you opt in via our cookie banner. Analytics events never include your name, email, phone, or street address.
+            We share only the minimum details needed with trusted providers: <strong>Flutterwave</strong> (to process payments securely), our <strong>hosting and email providers</strong> (to run the website and send receipts), <strong>local couriers</strong> (your recipient name, phone, and address to deliver packages), and <strong>Google Analytics / Meta Pixel</strong> only when you opt in via our cookie banner. Analytics events never include your name, email, phone, or street address.
           </p>
         </section>
 
