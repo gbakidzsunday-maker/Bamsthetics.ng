@@ -400,8 +400,8 @@ export const CONFIG = {
   replyHours: 'Monday – Saturday, 9:00 AM – 6:00 PM WAT',
   complaintReplyEstimate: 'within 1 business day (Mon–Sat, 9 AM – 6 PM WAT)',
   currencySymbol: '₦',
-  paystackPublicKey:
-    (import.meta.env.VITE_PAYSTACK_PUBLIC_KEY as string | undefined)?.trim() || '',
+  flutterwavePublicKey:
+    (import.meta.env.VITE_FLUTTERWAVE_PUBLIC_KEY as string | undefined)?.trim() || '',
   gaMeasurementId:
     (import.meta.env.VITE_GA_MEASUREMENT_ID as string | undefined)?.trim() || '',
   metaPixelId:
@@ -422,10 +422,10 @@ export const CONFIG = {
   nonReturnableItems:
     'Opened cosmetics, hair accessories worn on hair, and custom gift sets',
   refundProcessingFee:
-    'Full refund including item cost; Paystack processing fee is non-refundable unless the item arrived faulty or wrong.',
+    'Full refund including item cost; Flutterwave processing fee is non-refundable unless the item arrived faulty or wrong.',
   legalLastUpdated: '1 December 2026',
   paystackFeeInfoNote:
-    'This fee is charged by Paystack, our payment provider, to process your payment.',
+    'This fee is charged by Flutterwave, our payment provider, to process your payment.',
 };
 
 export interface ApiFetchOptions extends RequestInit {
@@ -568,49 +568,6 @@ export async function uploadAdminImage(
   return { ok: true, data: { url: res.data.url } };
 }
 
-export const CATEGORIES: Category[] = [
-  {
-    slug: 'bags-totes',
-    name: 'Bags & Totes',
-    description:
-      'Structured mini totes, satin-ribbon handbags, and everyday carryalls tailored for brunch, campus, and workdays.',
-    image: '/src/assets/images/product_blush_tote_1796988962196.jpg',
-    productCount: 4,
-  },
-  {
-    slug: 'bottles-tumblers',
-    name: 'Bottles & Tumblers',
-    description:
-      'Double-wall insulated tumblers and leakproof daily sippers in blush and raspberry matte finishes.',
-    image: '/src/assets/images/product_berry_tumbler_1796988962037.jpg',
-    productCount: 4,
-  },
-  {
-    slug: 'mini-books',
-    name: 'Mini Books',
-    description:
-      'Clothbound pocket journals and gold-edged notebooks made to tuck neatly into your tote.',
-    image: '/src/assets/images/product_mini_books_1796988963773.jpg',
-    productCount: 4,
-  },
-  {
-    slug: 'purses-pouches',
-    name: 'Purses & Pouches',
-    description:
-      'Quilted vanity cases, cosmetic zip pouches, and slim snap cardholders with brushed gold clasps.',
-    image: '/src/assets/images/product_quilted_purse_1796988964206.jpg',
-    productCount: 4,
-  },
-  {
-    slug: 'cute-accessories',
-    name: 'Cute Accessories',
-    description:
-      'Pearlescent hair claw clips, silk bow scrunchies, and dainty gold charms that finish every outfit.',
-    image: '/src/assets/images/product_claw_jewelry_1796988963551.jpg',
-    productCount: 4,
-  },
-];
-
 export const DELIVERY_ZONES: DeliveryZone[] = [
   {
     id: 'abeokuta-pickup',
@@ -651,319 +608,6 @@ export const DELIVERY_ZONES: DeliveryZone[] = [
     feeNaira: 4500,
     eta: '2–4 working days',
     requiresAddress: true,
-  },
-];
-
-export const PRODUCTS: Product[] = [
-  {
-    id: 'satin-bow-mini-tote',
-    name: 'Satin Bow Mini Tote',
-    categorySlug: 'bags-totes',
-    priceNaira: 18500,
-    image: '/src/assets/images/product_blush_tote_1796988962196.jpg',
-    secondaryImage: '/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg',
-    shortNote: 'Structured blush vegan leather with satin handle ribbon',
-    description:
-      'Our signature structured mini tote crafted in pebbled blush vegan leather with brushed gold feet, top zip closure, and a removable satin bow ribbon. Fits your phone, mini book, lip glosses, and card purse comfortably.',
-    variants: ['Blush Ribbon', 'Berry Ribbon', 'Petal Cream'],
-    variantLabel: 'Finish',
-    statusNote: 'Best Seller',
-    dimensions: '22cm × 18cm × 10cm · Detachable crossbody strap included',
-    featured: true,
-    inStock: true,
-  },
-  {
-    id: 'berry-insulated-tumbler',
-    name: 'Berry Insulated Tumbler (40oz)',
-    categorySlug: 'bottles-tumblers',
-    priceNaira: 16500,
-    image: '/src/assets/images/product_berry_tumbler_1796988962037.jpg',
-    secondaryImage: '/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg',
-    shortNote: 'Double-wall stainless steel with handle & matching straw',
-    description:
-      'Keep water ice-cold for up to 18 hours through Abeokuta afternoons. Powder-coated in matte raspberry pink with an ergonomic comfort handle, stainless rim, and reusable colour-matched straw.',
-    variants: ['Raspberry Matte', 'Soft Blush'],
-    variantLabel: 'Colour',
-    statusNote: 'Best Seller',
-    dimensions: '40oz (1.18L) · Cup-holder tapered base',
-    featured: true,
-    inStock: true,
-  },
-  {
-    id: 'clothbound-mini-journal-duo',
-    name: 'Clothbound Mini Journal Duo',
-    categorySlug: 'mini-books',
-    priceNaira: 7500,
-    image: '/src/assets/images/product_mini_books_1796988963773.jpg',
-    secondaryImage: '/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg',
-    shortNote: 'Set of 2 pocket hardcover books with gold foil edges',
-    description:
-      'Two pocket-sized linen hardcover books in pale blush and deep raspberry, finished with gilt page edges, 160gsm bleed-proof cream paper, and satin ribbon bookmarks. Ideal for daily gratitude, lecture notes, or purse sketches.',
-    variants: ['Blush & Berry Duo', 'Twin Blush Set', 'Twin Berry Set'],
-    variantLabel: 'Edition',
-    statusNote: 'Best Seller',
-    dimensions: 'A6 (10.5cm × 14.8cm) · 160 pages each',
-    featured: true,
-    inStock: true,
-  },
-  {
-    id: 'quilted-berry-vanity-purse',
-    name: 'Quilted Berry Vanity Case',
-    categorySlug: 'purses-pouches',
-    priceNaira: 19500,
-    image: '/src/assets/images/product_quilted_purse_1796988964206.jpg',
-    secondaryImage: '/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg',
-    shortNote: 'Diamond-quilted zip vanity bag with gold hardware',
-    description:
-      'Plush diamond quilting in rich raspberry-pink with dual gold zip pulls, top carry handle, and wipe-clean satin lining. Holds full-size skincare minis, makeup brushes, and travel essentials without losing its shape.',
-    variants: ['Raspberry Pink', 'Blush Pink'],
-    variantLabel: 'Shade',
-    statusNote: 'Best Seller',
-    dimensions: '20cm × 13cm × 11cm',
-    featured: true,
-    inStock: true,
-  },
-  {
-    id: 'pearl-claw-scrunchie-set',
-    name: 'Pearl Claw & Silk Bow Set',
-    categorySlug: 'cute-accessories',
-    priceNaira: 6800,
-    image: '/src/assets/images/product_claw_jewelry_1796988963551.jpg',
-    secondaryImage: '/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg',
-    shortNote: 'Acetate claw clip, satin bow scrunchie & heart keychain',
-    description:
-      'A three-piece girly upgrade for your dressing table and bag: a strong-grip pearlescent blush acetate claw clip, an oversized dusty-rose satin bow scrunchie, and a dainty gold-toned heart keyring.',
-    variants: ['Pearl Blush Set', 'Deep Rose Set'],
-    variantLabel: 'Palette',
-    statusNote: 'Best Seller',
-    dimensions: '11cm claw clip · Gift box ready',
-    featured: true,
-    inStock: true,
-  },
-  {
-    id: 'everyday-structured-carryall',
-    name: 'Everyday Structured Carryall',
-    categorySlug: 'bags-totes',
-    priceNaira: 24000,
-    image: '/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg',
-    secondaryImage: '/src/assets/images/product_blush_tote_1796988962196.jpg',
-    shortNote: 'Spacious top-handle tote for work, class & weekend outings',
-    description:
-      'Clean architectural lines with soft rolled top handles, magnetic snap pocket, and structured interior dividers. Big enough for an iPad Mini, your mini journal, tumbler, and touch-up pouch.',
-    variants: ['Petal Blush', 'Warm Rosewood'],
-    variantLabel: 'Colour',
-    statusNote: 'In Stock',
-    dimensions: '29cm × 22cm × 12cm',
-    featured: true,
-    inStock: true,
-  },
-  {
-    id: 'daily-sipper-bottle-500',
-    name: 'Matte Berry Daily Sipper (500ml)',
-    categorySlug: 'bottles-tumblers',
-    priceNaira: 14000,
-    image: '/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg',
-    secondaryImage: '/src/assets/images/product_berry_tumbler_1796988962037.jpg',
-    shortNote: 'Slim handbag-friendly bottle with brushed gold ring',
-    description:
-      'Designed specifically to slip upright inside medium totes without condensation. Features a leak-seal twist cap with a brushed gold accent rim and smooth sipping straw.',
-    variants: ['Raspberry', 'Blush Pink'],
-    variantLabel: 'Shade',
-    statusNote: 'New Arrival',
-    dimensions: '500ml · Leakproof silicone seal',
-    inStock: true,
-  },
-  {
-    id: 'pocket-notes-book',
-    name: 'Linen Pocket Notes Book',
-    categorySlug: 'mini-books',
-    priceNaira: 5200,
-    image: '/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg',
-    secondaryImage: '/src/assets/images/product_mini_books_1796988963773.jpg',
-    shortNote: 'Minimalist botanical foil-stamped hardcover mini book',
-    description:
-      'An understated neutral-linen pocket notebook stamped with delicate gold florals. Lays flat at 180 degrees for effortless writing at your desk or in a café.',
-    variants: ['Natural Linen', 'Petal Blush'],
-    variantLabel: 'Cover',
-    statusNote: 'New Arrival',
-    dimensions: 'A6 · 140 lined cream pages',
-    inStock: true,
-  },
-  {
-    id: 'chevron-snap-card-purse',
-    name: 'Chevron Snap Card Purse',
-    categorySlug: 'purses-pouches',
-    priceNaira: 8500,
-    image: '/src/assets/images/product_quilted_purse_1796988964206.jpg',
-    secondaryImage: '/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg',
-    shortNote: 'Slim 6-slot cardholder with gold snap tab',
-    description:
-      'Fits effortlessly into mini bags and jacket pockets. Crafted with stitched chevron quilting, six exterior card slots, a central folded-note compartment, and a secure gold button strap.',
-    variants: ['Blush Pink', 'Raspberry Pink'],
-    variantLabel: 'Colour',
-    statusNote: 'New Arrival',
-    dimensions: '11cm × 8.5cm',
-    inStock: true,
-  },
-  {
-    id: 'pearl-bar-hair-clips',
-    name: 'Faux Pearl Hair Claw Duo',
-    categorySlug: 'cute-accessories',
-    priceNaira: 4900,
-    image: '/src/assets/images/product_claw_jewelry_1796988963551.jpg',
-    secondaryImage: '/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg',
-    shortNote: 'Large & mini gold claw clips set with luminous pearls',
-    description:
-      'One full-size updo claw and one half-up mini claw crafted in polished gold alloy lined with graduated ivory pearls. Gentle spring tension holds thick or braided hair comfortably.',
-    variants: ['Ivory Pearl / Gold'],
-    variantLabel: 'Finish',
-    statusNote: 'New Arrival',
-    dimensions: '10.5cm & 5.5cm pair',
-    inStock: true,
-  },
-  {
-    id: 'petal-ruched-shoulder-bag',
-    name: 'Petal Ruched Shoulder Bag',
-    categorySlug: 'bags-totes',
-    priceNaira: 16800,
-    image: '/src/assets/images/product_blush_tote_1796988962196.jpg',
-    secondaryImage: '/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg',
-    shortNote: 'Soft gathered crescent shoulder bag with gold chain detail',
-    description:
-      'A chic underarm shoulder bag in butter-soft blush faux leather with gentle ruching, secure zip top, and an optional gold curb-chain accent strap.',
-    variants: ['Soft Blush', 'Rosewood Berry'],
-    variantLabel: 'Shade',
-    statusNote: 'In Stock',
-    dimensions: '24cm × 14cm × 7cm',
-    inStock: true,
-  },
-  {
-    id: 'berry-glass-straw-cup',
-    name: 'Ribbed Blush Iced Coffee Cup',
-    categorySlug: 'bottles-tumblers',
-    priceNaira: 9800,
-    image: '/src/assets/images/product_berry_tumbler_1796988962037.jpg',
-    secondaryImage: '/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg',
-    shortNote: 'Borosilicate ribbed cup with bamboo lid & glass straw',
-    description:
-      'Aesthetic fluted iced-coffee and matcha cup in tinted blush glass, complete with a spill-resistant silicone sleeve and reusable angled straw.',
-    variants: ['Tinted Blush', 'Berry Frost'],
-    variantLabel: 'Tint',
-    statusNote: 'In Stock',
-    dimensions: '480ml · Fits car cup holders',
-    inStock: true,
-  },
-  {
-    id: 'gratitude-ribbon-mini-book',
-    name: 'Satin Ribbon Gratitude Mini Book',
-    categorySlug: 'mini-books',
-    priceNaira: 6200,
-    image: '/src/assets/images/product_mini_books_1796988963773.jpg',
-    secondaryImage: '/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg',
-    shortNote: 'Soft-touch hardcover daily reflection mini notebook',
-    description:
-      'Prompted morning and evening pages bound in dusty-rose linen with a grosgrain tie closure and thick archival paper.',
-    variants: ['Dusty Rose', 'Petal Cream'],
-    variantLabel: 'Cover',
-    statusNote: 'In Stock',
-    dimensions: 'A6 · 180 guided pages',
-    inStock: true,
-  },
-  {
-    id: 'berry-mirror-lip-pouch',
-    name: 'Heart Mirror Lip Gloss Pouch',
-    categorySlug: 'purses-pouches',
-    priceNaira: 7900,
-    image: '/src/assets/images/product_quilted_purse_1796988964206.jpg',
-    secondaryImage: '/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg',
-    shortNote: 'Compact zip pouch with built-in vanity mirror & charm',
-    description:
-      'Sized for lip oils, pressed powder, and keys, with a clear pocket mirror tucked neatly inside the quilted lid.',
-    variants: ['Berry Quilted', 'Blush Quilted'],
-    variantLabel: 'Colour',
-    statusNote: 'In Stock',
-    dimensions: '13cm × 9.5cm × 4.5cm',
-    inStock: true,
-  },
-  {
-    id: 'silk-bow-earring-trio',
-    name: 'Blush Silk Bow & Stud Trio',
-    categorySlug: 'cute-accessories',
-    priceNaira: 5600,
-    image: '/src/assets/images/product_claw_jewelry_1796988963551.jpg',
-    secondaryImage: '/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg',
-    shortNote: 'Two satin hair bows paired with faux-pearl huggie hoops',
-    description:
-      'Coordinated everyday hair bows on alligator clips paired with lightweight gold-plated faux pearl studs in a keepsake pink box.',
-    variants: ['Blush Silk', 'Raspberry Velvet'],
-    variantLabel: 'Fabric',
-    statusNote: 'In Stock',
-    dimensions: 'Gift box included',
-    inStock: true,
-  },
-  {
-    id: 'campus-quilted-laptop-tote',
-    name: 'Quilted Campus Tote (14")',
-    categorySlug: 'bags-totes',
-    priceNaira: 26500,
-    image: '/src/assets/images/product_blush_tote_1796988962196.jpg',
-    secondaryImage: '/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg',
-    shortNote: 'Padded laptop sleeve tote with bottle pocket inside',
-    description:
-      'Built for lectures, café study dates, and clinic rotations. Features a cushioned 14-inch laptop divider, side tumbler holder, and sturdy stitched straps.',
-    variants: ['Blush Nylon', 'Berry Trim'],
-    variantLabel: 'Colour',
-    statusNote: 'In Stock',
-    dimensions: '36cm × 27cm × 13cm',
-    inStock: true,
-  },
-  {
-    id: 'pastel-gym-flask-750',
-    name: 'Pastel Loop Cap Flask (750ml)',
-    categorySlug: 'bottles-tumblers',
-    priceNaira: 13200,
-    image: '/src/assets/images/product_berry_tumbler_1796988962037.jpg',
-    secondaryImage: '/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg',
-    shortNote: 'Wide-mouth insulated bottle with carry-ring lid',
-    description:
-      'Powder-coated matte finish with an easy-carry silicone loop cap and zero metallic aftertaste.',
-    variants: ['Petal Pink', 'Deep Berry'],
-    variantLabel: 'Finish',
-    statusNote: 'In Stock',
-    dimensions: '750ml · BPA-free lid',
-    inStock: true,
-  },
-  {
-    id: 'weekly-desk-pad-book',
-    name: 'Blush Gilded Mini Planner',
-    categorySlug: 'mini-books',
-    priceNaira: 6900,
-    image: '/src/assets/images/product_mini_books_1796988963773.jpg',
-    secondaryImage: '/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg',
-    shortNote: 'Undated 6-month purse planner with sticker tab sheet',
-    description:
-      'Plan lectures, orders, and self-care days on smooth 140gsm ivory spreads with monthly overviews and pocket folder.',
-    variants: ['Blush Foil', 'Berry Foil'],
-    variantLabel: 'Cover',
-    statusNote: 'In Stock',
-    dimensions: 'A6 · Includes 2 sticker sheets',
-    inStock: true,
-  },
-  {
-    id: 'ribbon-drawstring-pouch',
-    name: 'Satin Ribbon Jewellery Roll',
-    categorySlug: 'purses-pouches',
-    priceNaira: 11200,
-    image: '/src/assets/images/product_quilted_purse_1796988964206.jpg',
-    secondaryImage: '/src/assets/images/hero_bamsthetics_collection_1796988961552.jpg',
-    shortNote: 'Tangle-free padded travel organizer for rings & chains',
-    description:
-      'Velvet-lined travel pouch with ring bar, earring tab, and zipped necklace pockets so delicate pieces never tangle in transit.',
-    variants: ['Petal Velvet', 'Raspberry Velvet'],
-    variantLabel: 'Lining',
-    statusNote: 'In Stock',
-    dimensions: '15cm × 10cm × 5cm',
-    inStock: true,
   },
 ];
 
@@ -1024,11 +668,11 @@ export function isValidNigerianPhone(phone: string): boolean {
   return /^0[789]\d{9}$/.test(cleaned) || /^\+234[789]\d{9}$/.test(cleaned);
 }
 
-export function getCategoryBySlug(slug: string, list: Category[] = CATEGORIES): Category | undefined {
+export function getCategoryBySlug(slug: string, list: Category[]): Category | undefined {
   return list.find((c) => c.slug === slug);
 }
 
-export function getProductById(id: string, list: Product[] = PRODUCTS): Product | undefined {
+export function getProductById(id: string, list: Product[]): Product | undefined {
   return list.find((p) => p.id === id);
 }
 
