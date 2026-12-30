@@ -248,7 +248,7 @@ export const Footer: React.FC<FooterProps> = ({
           <p>
             © {new Date().getFullYear()} Bamsthetics.ng · Pretty things for pretty lives
           </p>
-          <p>Payments processed securely with Paystack (NGN)</p>
+          <p>Payments processed securely with Flutterwave (NGN)</p>
         </div>
       </div>
     </footer>
