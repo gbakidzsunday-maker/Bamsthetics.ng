@@ -23,7 +23,7 @@ by a separate backend API (FastAPI), which is not included here.
 | Variable | Purpose |
 |---|---|
 | `VITE_API_BASE_URL` | Address of the FastAPI backend. Every request goes to this base URL. |
-| `VITE_PAYSTACK_PUBLIC_KEY` | Paystack public key for the checkout popup. Optional. |
+| `VITE_FLUTTERWAVE_PUBLIC_KEY` | Flutterwave public key for the checkout popup. Optional. |
 | `VITE_GA_MEASUREMENT_ID`, `VITE_META_PIXEL_ID` | Analytics IDs, loaded only after cookie consent. Optional. |
 
 ## Backend contract
@@ -35,7 +35,7 @@ Errors should return JSON `{ "error": "message" }` with a non-2xx status.
 Because the app sends cookies (`credentials: "include"`), the backend must:
 - allow CORS from the frontend origin with `allow_credentials=True` (no `*` origin);
 - set the session cookie as `HttpOnly`, `Secure` and `SameSite` as appropriate;
-- verify Paystack payments on the server (webhook and/or verify call) before marking orders paid.
+- verify Flutterwave payments on the server (webhook and/or verify call) before marking orders paid.
 
 ## Notes
 - Admin area: `/#/admin/login` (hash routing; the app uses `#/` routes).
