@@ -755,9 +755,11 @@ export const HomeView: React.FC<
                   <h3 className="font-body text-sm sm:text-base font-medium text-[#3A1626] group-hover:text-[#D13069] transition-colors">
                     Everything
                   </h3>
-                  <p className="text-xs text-[#7C5666] tabular-nums">
-                    {products.length} items
-                  </p>
+                  {products.length > 0 && (
+                    <p className="text-xs text-[#7C5666] tabular-nums">
+                      {products.length} items
+                    </p>
+                  )}
                 </div>
               </a>
             </div>
@@ -1188,7 +1190,7 @@ export const HomeView: React.FC<
                 </li>
                 <li className="border-t border-[#F5C3D3] pt-4">
                   <h3 className="font-display text-lg font-semibold text-[#9C1F4C]">
-                    03. Pay with Paystack
+                    03. Pay with Flutterwave
                   </h3>
                   <p className="text-sm text-[#7C5666] mt-1">
                     Pay via card, bank transfer, or USSD with transparent fees and instant confirmation.
@@ -1857,7 +1859,7 @@ export const ProductDetailView: React.FC<
 
           <div className="text-xs text-[#7C5666] space-y-1">
             <p>
-              Dispatched from Abeokuta, Ogun State. Paystack card, bank transfer, and USSD accepted at checkout.
+              Dispatched from Abeokuta, Ogun State. Flutterwave card, bank transfer, and USSD accepted at checkout.
             </p>
             <p>
               Returns accepted within {storeSettings?.returnWindowDays ?? 3} days of delivery if unused.{' '}
@@ -2540,7 +2542,7 @@ export const AboutView: React.FC<{ onNavigate: (hash: string) => void }> = ({
             Bamsthetics.ng began with one simple idea: you shouldn’t have to hunt across ten Instagram pages to find cute, cohesive accessories that feel put-together. From our studio in Abeokuta, Ogun State, we curate structured mini bags, matte insulated bottles, clothbound mini books, quilted vanity purses, and hair accessories in shades that make everyday routines feel sweeter.
           </p>
           <p className="text-base text-[#7C5666] leading-relaxed max-w-[58ch]">
-            Every piece is photographed honestly, checked by hand before packing, and delivered across Abeokuta, Ogun, Lagos, and all of Nigeria with instant Paystack confirmation.
+            Every piece is photographed honestly, checked by hand before packing, and delivered across Abeokuta, Ogun, Lagos, and all of Nigeria with instant Flutterwave confirmation.
           </p>
           <button
             type="button"
@@ -2586,7 +2588,7 @@ export const AboutView: React.FC<{ onNavigate: (hash: string) => void }> = ({
             Clear checkout
           </h2>
           <p className="text-sm text-[#7C5666]">
-            No DM waiting queues—pick your items, see your delivery and Paystack fee upfront, and receive an instant receipt.
+            No DM waiting queues—pick your items, see your delivery and Flutterwave fee upfront, and receive an instant receipt.
           </p>
         </div>
       </div>
@@ -2687,12 +2689,12 @@ export const DeliveryView: React.FC<{ onNavigate: (hash: string) => void }> = ({
 
         <div className="bg-[#FFF6F9] border border-[#F5C3D3] rounded-2xl p-6 space-y-3">
           <h2 className="font-display text-xl font-bold text-[#9C1F4C]">
-            Paystack Processing Fee & Terms
+            Flutterwave Processing Fee & Terms
           </h2>
           <p className="text-sm text-[#3A1626] leading-relaxed">
             {customerPaysFee
-              ? `Checkout runs exclusively through Paystack (Card, Bank Transfer, and USSD). Customers pay Paystack’s local processing fee (${feePercent}% + ${formatNaira(feeFlat)}, with the ${formatNaira(feeFlat)} waived on totals under ${formatNaira(feeWaivedBelow)} and total fee capped at ${formatNaira(feeCap)}), shown transparently on its own Payment processing fee line before you pay—including studio pickup orders.`
-              : 'Checkout runs exclusively through Paystack (Card, Bank Transfer, and USSD). Processing fees are currently covered by Bamsthetics.ng.'}
+              ? `Checkout runs exclusively through Flutterwave (Card, Bank Transfer, and USSD). Customers pay Flutterwave’s local processing fee (${feePercent}% + ${formatNaira(feeFlat)}, with the ${formatNaira(feeFlat)} waived on totals under ${formatNaira(feeWaivedBelow)} and total fee capped at ${formatNaira(feeCap)}), shown transparently on its own Payment processing fee line before you pay—including studio pickup orders.`
+              : 'Checkout runs exclusively through Flutterwave (Card, Bank Transfer, and USSD). Processing fees are currently covered by Bamsthetics.ng.'}
           </p>
           <p className="text-xs text-[#7C5666] leading-relaxed">
             {refundFeePolicy}
