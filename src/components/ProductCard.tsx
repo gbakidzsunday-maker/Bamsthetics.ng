@@ -44,7 +44,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   };
 
   return (
-    <article className="group flex flex-col bg-[#FFF6F9] border border-[#F5C3D3] rounded-2xl overflow-hidden transition-transform duration-200 hover:-translate-y-0.5 active:scale-[0.99]">
+    <article className="group flex flex-col bg-[#FFF6F9] border border-[#F5C3D3] rounded-2xl overflow-hidden transition-colors duration-200 hover:border-[#D13069] active:scale-[0.99]">
       {/* Arch-top 4:5 Image Frame */}
       <div className="p-2.5 sm:p-3 pb-0">
         <div className="relative aspect-[4/5] w-full overflow-hidden arch-frame bg-[#F5C3D3]">
@@ -67,7 +67,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 
           {badgeText && (
             <span
-              className={`absolute top-3 left-3 px-2.5 py-0.5 rounded-full text-[11px] font-medium pointer-events-none ${
+              className={`absolute top-3 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-0.5 rounded-full text-[11px] font-medium pointer-events-none ${
                 soldOut
                   ? 'bg-[#3A1626] text-[#FFF6F9]'
                   : 'bg-[#D13069] text-white'
