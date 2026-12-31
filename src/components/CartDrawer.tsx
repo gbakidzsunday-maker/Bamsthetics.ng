@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { printReceipt } from '../lib/printReceipt';
 import {
   CONFIG,
   CartItem,
@@ -2084,7 +2085,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
           {/* VIEW 3: PAYMENT SUCCESS */}
           {view === 'success' && completedOrder && (
-            <div className="print-receipt space-y-6 py-2">
+            <div data-print-area="cart-receipt" className="space-y-6 py-2">
               <div className="text-center space-y-2 border-b border-[#F5C3D3] pb-5">
                 <CheckCircle2
                   className="w-11 h-11 text-[#D13069] mx-auto"
@@ -2362,7 +2363,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           <div className="no-print p-5 border-t border-[#F5C3D3] bg-[#FCE7EE] flex gap-3">
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={() =>
+                printReceipt(document.querySelector<HTMLElement>('[data-print-area="cart-receipt"]'))
+              }
               className="flex-1 py-3 min-h-[48px] rounded-full border border-[#F5C3D3] bg-[#FFF6F9] hover:border-[#D13069] text-[#3A1626] text-sm font-medium transition-colors cursor-pointer"
             >
               Print receipt
