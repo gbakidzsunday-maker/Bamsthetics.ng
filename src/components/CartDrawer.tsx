@@ -865,7 +865,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       .map((i) => `${i.quantity}x ${i.product.name} (${i.variant})`)
       .join(', ');
 
-    const paymentMetadata = {
+    // Flutterwave accepts only a flat object of simple values in `meta`. Nested arrays such as
+    // custom_fields are rejected with "Invalid meta data passed", so they are not sent.
+    const flatMeta: Record<string, string | number> = {
       brand: CONFIG.brandName,
       order_summary: itemsSummary,
       delivery_zone: activeDeliveryZone.name,
@@ -879,39 +881,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       discount_code: appliedPromo?.code || '',
       delivery_fee_ngn: verifiedDeliveryFeeNaira,
       processing_fee_ngn: verifiedPaystackFeeNaira,
-      custom_fields: [
-        {
-          display_name: 'Customer Name',
-          variable_name: 'customer_name',
-          value: customerName.trim(),
-        },
-        {
-          display_name: 'Phone',
-          variable_name: 'phone',
-          value: finalRecipientPhone,
-        },
-        {
-          display_name: 'Delivery Option',
-          variable_name: 'delivery_option',
-          value: activeDeliveryZone.name,
-        },
-        {
-          display_name: 'Delivery Address',
-          variable_name: 'delivery_address',
-          value: finalAddressText,
-        },
-        {
-          display_name: 'Note',
-          variable_name: 'delivery_note',
-          value: note.trim() || 'None',
-        },
-        {
-          display_name: 'Order Items',
-          variable_name: 'order_items',
-          value: itemsSummary,
-        },
-      ],
     };
+    const paymentMetadata: Record<string, string> = Object.fromEntries(
+      Object.entries(flatMeta)
+        .filter(([, value]) => value !== '' && value !== null && value !== undefined)
+        .map(([key, value]) => [key, String(value).slice(0, 200)])
+    );
 
     const publicKey = CONFIG.flutterwavePublicKey;
     if (publicKey && publicKey.startsWith('FLWPUBK')) {
