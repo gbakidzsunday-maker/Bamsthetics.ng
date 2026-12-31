@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { printReceipt } from '../lib/printReceipt';
 import {
   CONFIG,
   ComplaintRecord,
@@ -985,12 +986,12 @@ export const TransactionsPage: React.FC<{
 
       {selectedTx && (
         <div
-          className="print-receipt fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#3A1626]/45"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#3A1626]/45"
           role="dialog"
           aria-modal="true"
           aria-label="Transaction receipt"
         >
-          <div className="w-full max-w-md bg-[#FFF6F9] border border-[#F5C3D3] rounded-2xl p-6 space-y-4">
+          <div data-print-area="transaction-receipt" className="w-full max-w-md bg-[#FFF6F9] border border-[#F5C3D3] rounded-2xl p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="font-display text-2xl font-bold text-[#3A1626]">
                 Payment Receipt
@@ -1056,7 +1057,9 @@ export const TransactionsPage: React.FC<{
             <div className="no-print flex gap-3">
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={() =>
+                  printReceipt(document.querySelector<HTMLElement>('[data-print-area="transaction-receipt"]'))
+                }
                 className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 min-h-[40px] rounded-lg bg-[#D13069] hover:bg-[#9C1F4C] text-white text-sm font-medium cursor-pointer"
               >
                 <Printer className="w-4 h-4" aria-hidden="true" />
