@@ -117,3 +117,38 @@
     animation: none;
   }
 }
+
+
+/* Printing a receipt: show only the receipt, once, and hide the rest of the page.
+   Without this, fixed-position elements such as the cart drawer repeat on every printed page. */
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+  .print-receipt,
+  .print-receipt * {
+    visibility: visible !important;
+  }
+  /* The receipt's ancestors (drawer, overlays) must not clip it or stay fixed. */
+  *:has(.print-receipt) {
+    position: static !important;
+    overflow: visible !important;
+    max-height: none !important;
+    height: auto !important;
+    transform: none !important;
+  }
+  .print-receipt {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}
