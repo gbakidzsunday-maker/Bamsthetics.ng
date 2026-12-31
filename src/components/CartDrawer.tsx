@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   CreditCard,
   Info,
+  Loader2,
   Lock,
   Minus,
   Plus,
@@ -52,7 +53,30 @@ declare global {
       }) => void;
       onclose: () => void;
     }) => void;
+    closePaymentModal?: () => void;
   }
+}
+
+function closeFlutterwaveModal(): void {
+  if (typeof window !== 'undefined' && typeof window.closePaymentModal === 'function') {
+    window.closePaymentModal();
+  }
+}
+
+// The payment has already gone through when this runs, so network failures and server
+// errors are retried. A business rejection (for example a total mismatch) is not retried.
+async function confirmWithRetry<T extends { ok: boolean; status?: number; isServerError?: boolean }>(
+  run: () => Promise<T>
+): Promise<T> {
+  let result = await run();
+  const retryable = (r: T) =>
+    !r.ok && (r.status === 0 || r.status === 408 || !!r.isServerError);
+  for (const delayMs of [2000, 4000, 8000]) {
+    if (!retryable(result)) break;
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    result = await run();
+  }
+  return result;
 }
 
 function loadFlutterwaveInlineScript(): Promise<void> {
@@ -923,17 +947,20 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             settled = true;
             setOpeningPaystack(false);
             setProcessingPay(true);
+            closeFlutterwaveModal();
             const reference = response.tx_ref || checkoutPayload.reference;
             const transactionId = response.transaction_id
               ? String(response.transaction_id)
               : '';
             // The server confirms the payment with Flutterwave before it creates the order.
-            void verifyCheckoutOrder({
-              ...checkoutPayload,
-              reference,
-              transactionId,
-              payChannel: 'Card',
-            }).then((res) => {
+            void confirmWithRetry(() =>
+              verifyCheckoutOrder({
+                ...checkoutPayload,
+                reference,
+                transactionId,
+                payChannel: 'Card',
+              })
+            ).then((res) => {
               setProcessingPay(false);
               if (!res.ok || !res.order) {
                 void recordFailedTransaction({
@@ -2205,7 +2232,22 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         )}
 
         {view === 'checkout' && (
-          <div className="p-5 border-t border-[#F5C3D3] bg-[#FCE7EE] space-y-2.5">
+          <div className="relative p-5 border-t border-[#F5C3D3] bg-[#FCE7EE] space-y-2.5">
+            {processingPay && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-[#FCE7EE]/95 px-6 text-center"
+              >
+                <Loader2 className="w-8 h-8 animate-spin text-[#D13069]" aria-hidden="true" />
+                <p className="font-display text-xl font-semibold text-[#3A1626]">
+                  Confirming your payment…
+                </p>
+                <p className="text-xs text-[#7C5666]">
+                  This usually takes a few seconds. Please keep this page open.
+                </p>
+              </div>
+            )}
             {errorMsg && (
               <div
                 role="alert"
