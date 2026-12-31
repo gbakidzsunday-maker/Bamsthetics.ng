@@ -723,6 +723,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         if (user) await refreshAccountData();
         return {
           ok: false,
+          status: res.status,
+          isServerError: res.isServerError,
           error: res.error ?? 'Payment verification failed.',
         };
       }
