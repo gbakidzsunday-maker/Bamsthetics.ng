@@ -985,7 +985,7 @@ export const TransactionsPage: React.FC<{
 
       {selectedTx && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#3A1626]/45"
+          className="print-receipt fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#3A1626]/45"
           role="dialog"
           aria-modal="true"
           aria-label="Transaction receipt"
@@ -1053,7 +1053,7 @@ export const TransactionsPage: React.FC<{
               </div>
             </div>
 
-            <div className="flex gap-3">
+            <div className="no-print flex gap-3">
               <button
                 type="button"
                 onClick={() => window.print()}
