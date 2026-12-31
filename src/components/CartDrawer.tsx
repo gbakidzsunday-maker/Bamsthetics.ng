@@ -58,9 +58,20 @@ declare global {
 }
 
 function closeFlutterwaveModal(): void {
-  if (typeof window !== 'undefined' && typeof window.closePaymentModal === 'function') {
+  if (typeof window === 'undefined') return;
+  if (typeof window.closePaymentModal === 'function') {
     window.closePaymentModal();
+    return;
   }
+  // Fallback when the script exposes no close function: remove Flutterwave's fixed overlay.
+  document.querySelectorAll<HTMLIFrameElement>('iframe').forEach((frame) => {
+    if (!frame.src.includes('flutterwave')) return;
+    let el: HTMLElement | null = frame;
+    while (el && el !== document.body && getComputedStyle(el).position !== 'fixed') {
+      el = el.parentElement;
+    }
+    (el && el !== document.body ? el : frame).remove();
+  });
 }
 
 // The payment has already gone through when this runs, so network failures and server
@@ -947,7 +958,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             settled = true;
             setOpeningPaystack(false);
             setProcessingPay(true);
+            // Flutterwave may draw its success screen a moment after this callback, so retry.
             closeFlutterwaveModal();
+            window.setTimeout(closeFlutterwaveModal, 800);
+            window.setTimeout(closeFlutterwaveModal, 2000);
             const reference = response.tx_ref || checkoutPayload.reference;
             const transactionId = response.transaction_id
               ? String(response.transaction_id)
@@ -2070,7 +2084,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
           {/* VIEW 3: PAYMENT SUCCESS */}
           {view === 'success' && completedOrder && (
-            <div className="space-y-6 py-2">
+            <div className="print-receipt space-y-6 py-2">
               <div className="text-center space-y-2 border-b border-[#F5C3D3] pb-5">
                 <CheckCircle2
                   className="w-11 h-11 text-[#D13069] mx-auto"
@@ -2345,7 +2359,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         )}
 
         {view === 'success' && (
-          <div className="p-5 border-t border-[#F5C3D3] bg-[#FCE7EE] flex gap-3">
+          <div className="no-print p-5 border-t border-[#F5C3D3] bg-[#FCE7EE] flex gap-3">
             <button
               type="button"
               onClick={() => window.print()}
